@@ -20,6 +20,23 @@ video. The AI placement step (Nano Banana, later) will read the brief; until the
 - Read markers: `Project.brand_read_id` / `partner_read_id` (last message id seen) → `unread` counts, navbar badge.
 - The browser polls: thread every 3 s, inbox every 10 s, navbar badge every 20 s.
 
+## Notifications
+
+`web/src/lib/notifications.tsx` (`NotificationsProvider`, mounted once in `App.tsx`) polls `/chat/conversations`
+every 10 s while someone is logged in, on any page. For each new message, brief update, photo or video **from the
+other side**:
+- an in-app toast (bottom right, 8 s, click opens the chat), skipped if that chat is already open and visible;
+- the unread count in the navbar badge and in the tab title, e.g. `(2) Seamly`;
+- a **system notification** (Windows / Android) when the tab is in the background, if the person allowed it with
+  "Activează notificările" on `/mesaje`. It goes through `web/public/sw.js`, a service worker that only shows
+  notifications and focuses/opens the chat on click (no fetch handler, so it never caches the site).
+
+Notifications say who and what kind ("Mesaj nou de la Ana"), **never the message text**: it is end-to-end
+encrypted and the OS notification centre must not get a readable copy.
+
+Limits: works only while Seamly is open in some tab (no Web Push server yet), so nothing arrives when the browser
+is closed. iPhone shows web notifications only for a site added to the home screen. No email notifications.
+
 ## Security
 
 **Chat text is end-to-end encrypted.** The server stores and relays only `e2e1:<iv>:<ciphertext>` and refuses

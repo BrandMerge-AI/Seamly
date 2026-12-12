@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown, Menu, MessageCircle, Sparkles, X, Building2, Users } from 'lucide-react';
 import { SeamlyLogo } from './SeamlyLogo';
 import { useAuth } from '../context/AuthContext';
-import { useUnreadCount } from '../lib/chatApi';
+import { useNotifications } from '../lib/notifications';
 
 const links = [
   { to: '/#cum', label: 'Cum funcționează', match: (p: string, h: string) => p === '/' && h === '#cum' },
@@ -29,7 +29,7 @@ export const Navbar: React.FC = () => {
   const { pathname, hash } = useLocation();
   const { session, logout } = useAuth();
   const me = session?.user;
-  const unread = useUnreadCount(Boolean(me));
+  const { unread } = useNotifications();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const [discOpen, setDiscOpen] = useState(false);

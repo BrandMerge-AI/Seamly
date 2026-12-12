@@ -1,5 +1,4 @@
 // Creator <-> sponsor chat on the platform API (app/chat_routes.py). Uses the login token from AuthContext.
-import { useEffect, useState } from 'react';
 import { AUTH_API_URL } from '../context/AuthContext';
 
 export interface ChatUser {
@@ -52,21 +51,6 @@ export async function chatApi<T>(path: string, init: RequestInit = {}): Promise<
 export const mediaUrl = (path: string) => AUTH_API_URL + path;
 
 /** Total unread messages for the navbar badge; polls while logged in. */
-export function useUnreadCount(loggedIn: boolean, everyMs = 20000) {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    if (!loggedIn) { setN(0); return; }
-    let live = true;
-    const tick = () => chatApi<Conversation[]>('/conversations')
-      .then(cs => live && setN(cs.reduce((s, c) => s + c.unread, 0)))
-      .catch(() => {});
-    tick();
-    const t = setInterval(tick, everyMs);
-    return () => { live = false; clearInterval(t); };
-  }, [loggedIn, everyMs]);
-  return n;
-}
-
 /** Upload files with a progress callback (0–1); fetch has no upload progress and source videos can be gigabytes. */
 export function chatUpload<T>(path: string, form: FormData, onProgress: (f: number) => void): Promise<T> {
   return new Promise((resolve, reject) => {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Film, ImageIcon, Lock, MessageCircle, Send, ShieldCheck, Wand2 } from 'lucide-react';
+import { ArrowLeft, Bell, Film, ImageIcon, Lock, MessageCircle, Send, ShieldCheck, Wand2 } from 'lucide-react';
 import { PageShell } from '../components/layout/PageShell';
 import { Avatar } from '../components/discover/DiscoverGrid';
 import { StudioBrief } from '../components/chat/StudioBrief';
@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { chatApi, mediaUrl, type ChatMessage, type Conversation } from '../lib/chatApi';
 import { conversationKey, decryptText, e2eAvailable, encryptText, loadPrivateKey, safetyCode } from '../lib/e2e';
 import { gradientFor, initialsOf } from '../data/platform';
+import { useNotifications } from '../lib/notifications';
 
 type Shown = ChatMessage & { text: string | null }; // text = decrypted chat text (null: cannot be decrypted)
 
@@ -25,6 +26,7 @@ export const MessagesPage: React.FC = () => {
   const [privateKey, setPrivateKey] = useState<CryptoKey | null | undefined>(undefined);
   const [error, setError] = useState('');
   const [briefOpen, setBriefOpen] = useState(false);
+  const notify = useNotifications();
   const active = convs?.find(c => String(c.id) === id) ?? null;
 
   useEffect(() => { loadPrivateKey(me.id).then(k => setPrivateKey(k ?? null), () => setPrivateKey(null)); }, [me.id]);
@@ -50,6 +52,15 @@ export const MessagesPage: React.FC = () => {
         <div className={`flex-1 min-h-0 grid gap-3 ${briefOpen && active ? 'lg:grid-cols-[280px_1fr] xl:grid-cols-[280px_1fr_360px]' : 'lg:grid-cols-[300px_1fr]'}`}>
           <nav aria-label="Conversații" className={`card p-2 overflow-y-auto min-h-0 ${active ? 'hidden lg:block' : ''}`}>
             <h1 className="px-3 pt-2 pb-3 text-lg font-bold flex items-center gap-2"><MessageCircle className="h-5 w-5" aria-hidden="true" />Mesaje</h1>
+            {notify.permission === 'default' && (
+              <button type="button" onClick={notify.enable} className="mx-1 mb-2 w-[calc(100%-0.5rem)] rounded-2xl border border-[var(--line)] p-3 text-left text-sm hover:bg-white/[.06] flex gap-2">
+                <Bell className="h-4 w-4 shrink-0 mt-0.5 text-[var(--pink)]" aria-hidden="true" />
+                <span><span className="font-semibold">Activează notificările</span><span className="block text-xs text-[var(--muted)]">Afli de mesaje noi și când Seamly e în fundal.</span></span>
+              </button>
+            )}
+            {notify.permission === 'denied' && (
+              <p className="mx-3 mb-2 text-xs text-[var(--dim)]">Notificările sunt blocate în browser; le poți permite din lacătul de lângă adresă.</p>
+            )}
             {convs === null ? <p className="px-3 text-sm text-[var(--muted)]">Se încarcă…</p> : convs.length === 0 ? (
               <p className="px-3 text-sm text-[var(--muted)] leading-relaxed">
                 Nicio conversație încă. Pornește una din <Link className="underline" to={me.role === 'brand' ? '/descopera/creatori' : '/descopera/branduri'}>{me.role === 'brand' ? 'Descoperă creatori' : 'Descoperă branduri'}</Link>.

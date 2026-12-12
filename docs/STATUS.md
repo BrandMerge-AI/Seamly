@@ -137,6 +137,7 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
   private projects hidden from others.
 - Verified in the browser with two fresh accounts (sign-up, message both ways, brief + photo + video, log out/in,
   phone layout); DB holds only ciphertext. Tests: `app/test_chat.py`, `web/src/__tests__/e2e.test.ts`.
+- Notifications: in-app toasts, unread badge + tab title, system notifications while a Seamly tab is open (see `docs/CHAT.md`).
 - Other devices: `https://radulaptop.tail147130.ts.net:8443` over Tailscale HTTPS (see `docs/CHAT.md`).
 - **Not done yet:** password reset, claim flow for imported
   creators, the AI "Generează plasarea" step (Nano Banana).

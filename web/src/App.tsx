@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { NotificationsProvider } from './lib/notifications';
 import { ProtectedAgentRoute } from './routes/ProtectedAgentRoute';
 import { HomePage } from './pages/HomePage';
 import { AgentPage } from './pages/AgentPage';
@@ -14,6 +15,7 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <NotificationsProvider>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/home" element={<Navigate to="/" replace />} />
@@ -28,6 +30,7 @@ export function App() {
           <Route path="/agent/:conversationId" element={<ProtectedAgentRoute><AgentPage /></ProtectedAgentRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </NotificationsProvider>
       </BrowserRouter>
     </AuthProvider>
   );
