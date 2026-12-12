@@ -701,7 +701,7 @@ async function loadPartners() {
   grid.innerHTML = items.map((item) => {
     const u = item.user;
     const p = item.profile;
-    const socials = (item.social_accounts || []).map((s) =>
+    const socials = (item.socials || item.social_accounts || []).map((s) =>
       `<a class="social-pill" href="${esc(s.profile_url || "#")}" target="_blank" rel="noopener" style="text-decoration:none;color:var(--text-0);">
         <strong style="color:var(--cyan);text-transform:capitalize;">${esc(s.platform)}</strong>
         <span>${fmtNum(s.followers)}</span>
@@ -724,8 +724,8 @@ async function loadPartners() {
             <div class="stat-mini-v">${p.avg_engagement_rate}%</div>
           </div>
           <div class="stat-mini">
-            <div class="stat-mini-k">Base Rate / Location</div>
-            <div class="stat-mini-v" style="font-size:14px;">$${p.base_rate_usd} &middot; ${esc(p.location || "Global")}</div>
+            <div class="stat-mini-k">Rate / Location</div>
+            <div class="stat-mini-v" style="font-size:14px;">$${p.rate_per_video_usd ?? p.base_rate_usd ?? 500} &middot; ${esc(p.location || "Global")}</div>
           </div>
         </div>
         <div>${socials}</div>
@@ -741,7 +741,7 @@ async function inspectSocialUrl() {
   out.style.display = "block";
   out.innerHTML = `<span style="color:var(--text-2);">Fetching live telemetry for <code>${esc(url)}</code>...</span>`;
   try {
-    const s = await api(`/socials/preview?url=${encodeURIComponent(url)}`);
+    const s = await api(`/socials/preview?handle=${encodeURIComponent(url)}`);
     out.innerHTML = `
       <div class="analysis-grid" style="margin-top:4px;">
         <div class="stat-mini">
@@ -758,7 +758,7 @@ async function inspectSocialUrl() {
         </div>
         <div class="stat-mini">
           <div class="stat-mini-k">Telemetry Source</div>
-          <div class="stat-mini-v" style="font-size:13px;color:var(--emerald);">${esc(s.stats_source)}</div>
+          <div class="stat-mini-v" style="font-size:13px;color:var(--emerald);">${esc(s.source || s.stats_source || "live")}</div>
         </div>
       </div>
     `;
@@ -771,26 +771,32 @@ async function inspectSocialUrl() {
 async function loadCampaignsAndProposals() {
   const [camps, props] = await Promise.all([api("/campaigns"), api("/proposals")]);
   const cGrid = document.getElementById("campaignsGrid");
-  cGrid.innerHTML = camps.map((c) => {
+  cGrid.innerHTML = camps.map((item) => {
+    const c = item.campaign || item;
+    const brand = item.brand || c.brand;
     const canPropose = state.user && state.user.role === "partner";
     return `
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
           <div>
             <div style="font-weight:700;font-size:15px;">${esc(c.title)}</div>
-            <div style="font-size:12px;color:var(--cyan);">${esc(c.brand?.display_name || "Brand")} &middot; ${esc(c.placement_mode)}</div>
+            <div style="font-size:12px;color:var(--cyan);">${esc(brand?.display_name || "Brand")} &middot; ${esc(c.placement_mode)}</div>
           </div>
           <span class="badge badge-in_review">$${fmtNum(c.budget_usd)}</span>
         </div>
         <div style="font-size:12.5px;color:var(--text-2);margin:8px 0;">${esc(c.description || c.brand_guidelines || "")}</div>
-        <div style="font-size:12px;color:var(--text-1);">Product: <b>${esc(c.product_name || "Brand Asset")}</b> ${c.product_real_height_cm ? `(${c.product_real_height_cm} cm)` : ""}</div>
+        <div style="font-size:12px;color:var(--text-1);">Product: <b>${esc(c.product_name || "Brand Asset")}</b> ${c.product_real_height_cm ? `(${c.product_real_height_cm} cm)` : ""} &middot; Proposals: <b>${item.proposals_count ?? 0}</b></div>
         ${canPropose ? `<button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="quickApplyCampaign(${c.id})">1-Click Pitch Creator Proposal</button>` : ""}
       </div>
     `;
   }).join("");
 
   const pGrid = document.getElementById("proposalsGrid");
-  pGrid.innerHTML = props.map((p) => {
+  pGrid.innerHTML = props.map((item) => {
+    const p = item.proposal || item;
+    const brand = item.brand || p.brand;
+    const partner = item.partner || p.partner;
+    const campLabel = item.campaign_title ? esc(item.campaign_title) : `Campaign #${p.campaign_id}`;
     const actionBtn = p.status === "accepted" && p.project_id
       ? `<button class="btn btn-success btn-sm" onclick="jumpToProject(${p.project_id})">Open AI Studio Workspace #${p.project_id}</button>`
       : p.status === "pending"
@@ -798,14 +804,14 @@ async function loadCampaignsAndProposals() {
       : "";
     return `
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>Proposal #${p.id} (Campaign #${p.campaign_id})</strong>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong>Proposal #${p.id} &middot; ${campLabel}</strong>
           <span class="badge badge-${p.status === "accepted" ? "approved" : p.status === "pending" ? "in_review" : "rejected"}">${esc(p.status)}</span>
         </div>
         <div style="font-size:12.5px;color:var(--text-1);margin:6px 0;">
-          ${esc(p.brand?.display_name || "Brand")} &times; ${esc(p.partner?.display_name || "Creator")} &middot; <b>$${p.proposed_rate_usd}</b>
+          ${esc(brand?.display_name || "Brand")} &times; ${esc(partner?.display_name || "Creator")} &middot; <b>$${fmtNum(p.proposed_rate_usd)}</b>
         </div>
-        <div style="font-size:12px;color:var(--text-2);margin-bottom:10px;">${esc(p.message || "")}</div>
+        <div style="font-size:12px;color:var(--text-2);margin-bottom:10px;">${esc(p.pitch || p.message || "")}</div>
         ${actionBtn}
       </div>
     `;
@@ -819,7 +825,7 @@ window.quickApplyCampaign = async function (campaignId) {
       json: {
         campaign_id: campaignId,
         proposed_rate_usd: 1200,
-        message: "Ready to integrate your product natively into my next 4K studio upload via Seamly.",
+        pitch: "Ready to integrate your product natively into my next 4K studio upload via Seamly.",
       },
     });
     toast("Proposal submitted!");
@@ -831,9 +837,10 @@ window.quickApplyCampaign = async function (campaignId) {
 
 window.acceptProposal = async function (proposalId) {
   try {
-    const p = await api(`/proposals/${proposalId}/accept`, { method: "POST" });
-    toast(`Deal accepted! Workspace #${p.project_id} created.`);
-    await jumpToProject(p.project_id);
+    const resp = await api(`/proposals/${proposalId}/accept`, { method: "POST" });
+    const pid = resp.project?.id || resp.proposal?.project_id || resp.project_id;
+    toast(`Deal accepted! Workspace #${pid} created.`);
+    await jumpToProject(pid);
   } catch (e) {
     toast("Accept error: " + e.message);
   }
@@ -850,8 +857,8 @@ async function loadAnalytics() {
   document.getElementById("analyticsKpiGrid").innerHTML = [
     ["Verified Creators", a.total_partners],
     ["Active Brands", a.total_brands],
-    ["Combined Social Reach", fmtNum(a.total_social_reach)],
-    ["Avg Engagement Rate", `${a.avg_engagement_rate}%`],
+    ["Combined Social Reach", fmtNum(a.total_creator_reach ?? a.total_social_reach ?? 0)],
+    ["Avg Engagement Rate", `${a.avg_partner_engagement_rate ?? a.avg_engagement_rate ?? 0}%`],
     ["Open Campaigns", a.open_campaigns],
     ["AI Video Workspaces", a.total_projects],
     ["Approved Deliverables", a.approved_projects],
@@ -1070,7 +1077,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         const firstCreator = state.demoAccounts.find((a) => a.role === "partner");
         if (firstCreator) await loginDemo(firstCreator.email, false);
       }
-      await api(`/partners/${state.user.id}/socials/links`, { method: "POST", json: { urls: [url] } });
+      await api(`/partners/${state.user.id}/socials/links`, { method: "POST", json: { links: [url] } });
       toast(`Linked ${url} to ${state.user.display_name}!`);
       loadPartners();
     } catch (e) {

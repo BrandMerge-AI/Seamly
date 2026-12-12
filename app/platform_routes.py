@@ -349,11 +349,15 @@ def update_partner_profile(user_id: int, body: PartnerProfileUpdate,
 @router.get("/socials/preview", tags=["partners"],
             summary="Preview stats for any pasted profile URL or @handle (platform auto-detected from URLs)")
 async def preview_social_stats(
-    handle: str = Query(..., min_length=1, description="Full profile URL or @handle"),
+    handle: str = Query("", description="Full profile URL or @handle"),
+    url: str = Query("", description="Alias for `handle`"),
     platform: SocialPlatform | None = None,
 ):
+    raw = (handle or url).strip()
+    if not raw:
+        raise HTTPException(422, "handle or url query parameter is required")
     try:
-        return await fetch_social_stats(platform, handle)
+        return await fetch_social_stats(platform, raw)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
 
