@@ -54,10 +54,26 @@ people in the conversation.
 **What does not leave this laptop:** `seamly.db` (all accounts, `*.db`), `.seamly_secret`, `chat_files/`,
 `logs/` are all git-ignored. Account data has never been committed.
 
+## Using it from other devices (tailnet HTTPS)
+
+Web Crypto only runs on HTTPS or `localhost`, so a plain `http://<ip>` will not let anyone log in. On Radu's laptop:
+
+```
+tailscale serve --bg --https=8443 http://127.0.0.1:5173     # undo: tailscale serve --https=8443 off
+```
+
+→ `https://radulaptop.tail147130.ts.net:8443` (tailnet only, not public). Port 443 on that name is already used
+by something else; Tailscale serves HTTPS only on 443, 8443 and 10000. Over HTTPS the site calls the API at
+`/api` on the same address and Vite forwards it to `127.0.0.1:8002` (`web/vite.config.ts`; `.ts.net` is in
+`allowedHosts`). Plain `http://localhost:5173` still talks to `:8002` directly. Each device must be on the tailnet
+(Tailscale app signed in, or the machine shared to that person). The Vite dev server (5173) and the API (8002)
+must be running; the serve entry survives reboots, they do not.
+
 ## Known limits
 
-- **Web Crypto needs HTTPS** (or `localhost`). On a phone over plain `http://<ip>` login shows "Conexiunea nu e
-  securizată". Fix later with `tailscale serve` (HTTPS) when the site goes to phones.
+- **Web Crypto needs HTTPS** (or `localhost`): use the tailnet address above, not a plain IP.
+- The encryption key lives per address: logging in on `localhost` and on the tailnet address are separate
+  browser storages, so each needs its own login (the key is recovered from the password each time).
 - **Forgotten password = old messages lost.** Keys come from the password; there is no reset flow yet.
 - **No forward secrecy**: one static key per account. A stolen password + database reads all past messages.
 - **One device at a time is fine, many too**: each login unwraps the same key, so every device reads everything.

@@ -5,7 +5,10 @@ import { clearPrivateKeys, createKeys, deriveSecrets, openPrivateKey, savePrivat
 
 /** Seamly platform API (app/main.py): JWT auth at /auth/*. The video gateway (port 8000) is a separate server. */
 // Same machine as the site by default, so a phone opening the laptop's address reaches the laptop's API too.
-export const AUTH_API_URL: string = import.meta.env.VITE_API_URL || `${location.protocol}//${location.hostname}:8002`;
+// Over HTTPS (Tailscale serve) the API is reached on the same address via Vite's /api proxy, so no second port
+// and no mixed content; plain http (localhost / LAN) talks to :8002 directly as before.
+export const AUTH_API_URL: string = import.meta.env.VITE_API_URL
+  || (location.protocol === 'https:' ? '/api' : `${location.protocol}//${location.hostname}:8002`);
 
 export interface SessionUser {
   id: string;
