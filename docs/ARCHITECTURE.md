@@ -22,6 +22,8 @@ JPEG and 480p chunks cross the network.
 | Flat logo tracking (no generation) | gateway | `raul_gateway_8gb/tracking_cotracker.py` |
 | Wan 2.1 VACE inpainting, chained windows | heavy node | `radu_heavy_node_16gb_vram/vace_runner.py` |
 | Tracked product composite (exact logo; real brands on real footage) — not routed yet | gateway | `raul_gateway_8gb/object_compositor.py` |
+| Occlusion for the composite: person matting (Robust Video Matting) + Depth Anything V2 Small for any closer object; shot/jump-cut detection | gateway | `raul_gateway_8gb/person_mask.py` |
+| One-command round-product placement (lathe 3D + anchor tracking + occlusion + motion blur + tone match) | CLI | `tools/place_round_product.py` |
 | Upscale only the masked region back onto native frames, splice original audio | gateway | `raul_gateway_8gb/upscale_compositor.py` |
 | Final QA on a rendered frame | heavy node, LM Studio VLM | `radu_heavy_node_16gb_vram/vlm_director.py` |
 
