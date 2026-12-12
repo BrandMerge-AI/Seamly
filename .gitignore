@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+# generated media and job state
+output/
+gateway_storage/
+*.mp4
+*.mov
+*.mkv
+# AI-assistant instruction files stay out of the team repo
+AI.md
+CLAUDE.md
+GEMINI.md
+.claude/
