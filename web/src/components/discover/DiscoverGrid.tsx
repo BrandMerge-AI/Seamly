@@ -39,7 +39,7 @@ const Skeleton = () => (
 export function DiscoverGrid<T>({ items, getKey, render, ready, emptyTitle, emptyText, onReset, label }: Props<T>) {
   if (!ready) {
     return (
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Se încarcă">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Se încarcă">
         {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} />)}
       </div>
     );
@@ -55,7 +55,7 @@ export function DiscoverGrid<T>({ items, getKey, render, ready, emptyTitle, empt
             <button type="button" className="btn btn-ghost mt-2" onClick={onReset}>Resetează filtrele</button>
           </motion.div>
         ) : (
-          <motion.ul key="grid" role="list" aria-label={label} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <motion.ul key="grid" role="list" aria-label={label} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <AnimatePresence mode="popLayout">
               {items.map((item, i) => (
                 <motion.li

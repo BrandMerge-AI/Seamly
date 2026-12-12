@@ -12,6 +12,8 @@ channels (Selly, 5GANG), so brands can browse real partners before those partner
 ```
 
 Re-running updates the same profiles (keyed by YouTube channel / company domain), so it can run on a schedule.
+To refresh stats without crawling again, import the saved lists: `python -m app.creator_import --from-lists --workers 6`
+(more parallel stats lookups than ~6 make most of them time out).
 
 ## How it finds people and companies
 
@@ -67,13 +69,19 @@ existing data with:
 - `brand_profiles`: company name, industry, headquarters, target niches (niches of the creators promoting it),
   social links / website.
 - `social_accounts`: only **real** stats from `social_stats.fetch_social_stats` (official API keys in `.env` when
-  set, else public pages). The adapter's invented "estimated" fallback is never stored for imported people.
+  set, else public pages). The adapter's invented "estimated" fallback is never stored for imported people. When
+  the live YouTube lookup fails, the subscriber count read from the channel page during the crawl is stored
+  (`source = youtube_about_page`). Linked Instagram / TikTok / Facebook handles are kept in `insights.links` even
+  when their stats could not be read.
 
 ## Where the profiles show up
 
 The platform API serves them with everyone else: `GET /partners`, `GET /partners/{id}`, `GET /brands`,
-`GET /brands/{id}` (`app/platform_routes.py`, port 8002). The website's Discover pages still use the static demo list
-in `web/src/data/discover.ts`.
+`GET /brands/{id}` (`app/platform_routes.py`, port 8002). The website loads them from there
+(`web/src/data/platform.ts`): **Descoperă creatori** lists every partner (signed-up accounts first, then the import
+order, so Selly's network leads; filters for niche, România / international, audience size), and **Descoperă
+branduri** shows the Beach, Please! sponsor campaigns (demo, `web/src/data/discover.ts`) followed by every company.
+Imported profiles carry a "Nerevendicat" (unclaimed) chip. Both grids show 48 cards at a time.
 
 ## Limits
 

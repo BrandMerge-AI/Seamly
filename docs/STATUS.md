@@ -121,5 +121,8 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
   estimate from the niche, and their Instagram / TikTok / Facebook handles (614 with Instagram).
 - Competitors of Beach, Please! / Selly's businesses (other festivals, ticketing, rival labels, Mamaia clubs) are
   excluded everywhere (`COMPETITOR`, researched list).
-- Served by the platform API (`/partners`, `/brands`); the website's Discover pages still show the static demo list.
+- Served by the platform API (`/partners`, `/brands`) and shown on the website's Discover pages (creators; companies
+  under the campaign cards). Verified in the browser at desktop and phone width.
+- Follower counts: 755 of 758 partners have real numbers (YouTube from the crawl or the public page, 555 Instagram,
+  412 Facebook, 304 TikTok from public pages). The first import stored almost none: 16 parallel lookups timed out.
 - Backup of the database before the import: `seamly.db.bak-before-import-*`.

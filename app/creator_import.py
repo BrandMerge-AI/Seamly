@@ -489,7 +489,14 @@ async def fetch_accounts(item: dict) -> list[dict]:
         handles[SocialPlatform.YOUTUBE] = item["youtube"].lstrip("@") if item["youtube"].startswith("@") \
             else item["channel_id"]
     stats = await asyncio.gather(*(fetch_social_stats(p, h) for p, h in handles.items()), return_exceptions=True)
-    return [s for s in stats if isinstance(s, dict) and s["source"] != "estimated"]  # never invent numbers
+    real = [s for s in stats if isinstance(s, dict) and s["source"] != "estimated"]  # never invent numbers
+    if item.get("subscribers") and not any(s["platform"] == SocialPlatform.YOUTUBE for s in real):
+        # live lookup timed out: keep the count read from the channel page during the crawl
+        real.append({"platform": SocialPlatform.YOUTUBE, "handle": item["youtube"], "followers": item["subscribers"],
+                     "profile_url": f"https://www.youtube.com/{item['youtube']}", "following": 0, "posts_count": 0,
+                     "avg_views": 0, "avg_likes": 0, "avg_comments": 0, "engagement_rate": 0.0,
+                     "source": "youtube_about_page"})
+    return real
 
 
 def _user(s: Session, item: dict, role: SenderRole) -> User:
@@ -514,7 +521,7 @@ def upsert_creator(s: Session, ch: dict, accounts: list[dict]) -> User:
     prof.insights = {"source": "creator_import", "claimed": False, "found_via": ch["found_via"],
                      "audience_age_estimate": ch["audience_age_estimate"], "audience_age_basis": "estimated from niche",
                      "regular_advertisers": ch["regular_advertisers"], "advertisers": ch["advertisers"],
-                     "hashtags": ch["hashtags"], "synced_at": _now().isoformat()}
+                     "hashtags": ch["hashtags"], "links": ch["links"], "synced_at": _now().isoformat()}
     s.add(prof); s.commit()
     for st in accounts:
         acc = s.exec(select(SocialAccount).where(SocialAccount.user_id == user.id,
@@ -585,6 +592,8 @@ async def main() -> None:
     p.add_argument("--workers", type=int, default=4, help="parallel crawlers")
     p.add_argument("--delay", type=float, default=1.0, help="seconds each crawler waits between requests")
     p.add_argument("--dry-run", action="store_true", help="crawl and write the JSON, do not touch the database")
+    p.add_argument("--from-lists", action="store_true",
+                   help="skip the crawl: import the lists saved in data/creators/ again (e.g. to refresh stats)")
     p.add_argument("--prune-competitors", action="store_true",
                    help="only remove competitors (COMPETITOR) from the database and the JSON lists, then exit")
     a = p.parse_args()
@@ -593,11 +602,14 @@ async def main() -> None:
         return
     targets = {k: getattr(a, k) for k in TARGET_KEYS}
 
-    found = await discover(a.seeds, targets, a.min_subs, a.workers, a.delay)
-    OUT.mkdir(parents=True, exist_ok=True)
-    for b, items in found.items():
-        (OUT / f"{b}.json").write_text(json.dumps([{k: v for k, v in it.items() if k != "recent_posts"}
-                                                   for it in items], ensure_ascii=False, indent=2), "utf-8")
+    if a.from_lists:
+        found = {b: json.loads((OUT / f"{b}.json").read_text("utf-8")) for b in TARGET_KEYS}
+    else:
+        found = await discover(a.seeds, targets, a.min_subs, a.workers, a.delay)
+        OUT.mkdir(parents=True, exist_ok=True)
+        for b, items in found.items():
+            (OUT / f"{b}.json").write_text(json.dumps([{k: v for k, v in it.items() if k != "recent_posts"}
+                                                       for it in items], ensure_ascii=False, indent=2), "utf-8")
     print("found " + ", ".join(f"{len(v)} {b}" for b, v in found.items()) + f" -> {OUT}")
     if a.dry_run:
         return

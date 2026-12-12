@@ -1,7 +1,7 @@
 # Seamly web
 
 The site: landing page, **Studio** (upload a video → sponsor & audience → live pipeline progress → before/after),
-**Agent AI** (chat that builds a placement brief and sends it to Studio), discover brands/creators, profile, login.
+**Agent AI** (chat that builds a placement brief and sends it to Studio), discover brands/creators (real profiles from the platform API on :8002, see `docs/CREATOR_IMPORT.md`), profile, login.
 Merged from two iterations (the React agent app + the static site, whose look won). No payments, budgets or prices.
 
 ## Run

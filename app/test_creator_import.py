@@ -68,10 +68,26 @@ def test_competitors_excluded_but_selly_kept():
         assert not is_competitor(name) or name.startswith("Saga"), name
 
 
+def test_youtube_count_from_crawl_when_live_stats_fail():
+    import asyncio
+    from app import creator_import as ci
+
+    async def timeout(*_):
+        raise TimeoutError
+    real, ci.fetch_social_stats = ci.fetch_social_stats, timeout
+    try:
+        accs = asyncio.run(ci.fetch_accounts({"links": {"instagram": "selly"}, "channel_id": "UCx", "youtube": "@Selly",
+                                              "subscribers": 3_950_000}))
+    finally:
+        ci.fetch_social_stats = real
+    assert [(a["platform"].value, a["followers"], a["source"]) for a in accs] == [("youtube", 3_950_000, "youtube_about_page")]
+
+
 if __name__ == "__main__":
     test_tags_rank_topics_fold_diacritics_and_keep_hashtags()
     test_advertisers_title_mentions_and_sponsor_lines_only()
     test_industry_for()
     test_kind_and_romanian()
     test_competitors_excluded_but_selly_kept()
+    test_youtube_count_from_crawl_when_live_stats_fail()
     print("ok")
