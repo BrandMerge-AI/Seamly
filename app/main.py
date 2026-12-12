@@ -18,37 +18,47 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from sqlmodel import Field, Session, SQLModel, func, select  # noqa: E402
 
 import dispatcher  # noqa: E402
-from shared.schemas import VACE_FPS, VACE_FRAMES, BBox, EditTier, JobStatus  # noqa: E402
+from shared.schemas import BBox, EditTier, JobStatus  # noqa: E402
 from slicer import probe  # noqa: E402
 
-from .db import EditJob, Message, Project, SenderRole, VideoVersion, get_session, init_db  # noqa: E402
+from .auth import current_user_optional, router as auth_router, to_public  # noqa: E402
+from .db import EditJob, Message, Project, SenderRole, User, UserPublic, VideoVersion, get_session, init_db  # noqa: E402
 from .pipeline import STORAGE, process_edit, process_upload, project_dir, to_path, to_url  # noqa: E402
+from .platform_routes import router as platform_router  # noqa: E402
+from .seed import seed_demo_data  # noqa: E402
 
-MAX_SECONDS = 40
 
 
 @asynccontextmanager
 async def lifespan(_):
     init_db()
+    seed_demo_data()
     yield
 
 
 STORAGE.mkdir(exist_ok=True)
 app = FastAPI(title="Seamly API", lifespan=lifespan,
-              description="Brand x creator collaboration on AI video edits. Poll `GET /jobs/{id}` for progress; "
-                          "video files are served from `/storage/...` with HTTP Range support.")
+              description="Brand x creator collaboration platform & 4K AI video engine. "
+                          "Includes JWT auth (`/auth/*`), influencer directory & multi-platform social stats "
+                          "(`/partners/*`), brand campaigns & proposals (`/campaigns`, `/proposals`), and "
+                          "collaborative AI video workspaces (`/projects/*`).")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/storage", StaticFiles(directory=STORAGE), name="storage")
+app.include_router(auth_router)
+app.include_router(platform_router)
 
 
 # ---- request / response bodies ----
 class ProjectCreate(SQLModel):
     title: str
     brand_guidelines: str = ""
+    brand_id: int | None = None
+    partner_id: int | None = None
+    campaign_id: int | None = None
 
 
 class MessageCreate(SQLModel):
-    sender_role: SenderRole
+    sender_role: SenderRole | None = None
     content: str
     timestamp_ref: float | None = None
 
@@ -66,6 +76,11 @@ class ProjectSummary(SQLModel):
     id: int
     title: str
     created_at: datetime
+    brand_id: int | None = None
+    partner_id: int | None = None
+    campaign_id: int | None = None
+    brand: UserPublic | None = None
+    partner: UserPublic | None = None
     review_status: str = Field(description="uploading|analyzing|rendering (a job is running), failed, "
                                            "no_video, approved, rejected, in_review")
     latest_version: VideoVersion | None
@@ -74,6 +89,8 @@ class ProjectSummary(SQLModel):
 
 class ProjectDetail(SQLModel):
     project: Project
+    brand: UserPublic | None = None
+    partner: UserPublic | None = None
     messages: list[Message]
     versions: list[VideoVersion]
     active_jobs: list[EditJob]
@@ -85,23 +102,46 @@ def _project(s: Session, project_id: int) -> Project:
     return p
 
 
-def _log(s: Session, project_id: int, role: SenderRole, content: str, t: float | None = None):
-    s.add(Message(project_id=project_id, sender_role=role, content=content, timestamp_ref=t))
+def _user_pub(s: Session, uid: int | None) -> UserPublic | None:
+    return to_public(u) if uid and (u := s.get(User, uid)) else None
+
+
+def _log(s: Session, project_id: int, role: SenderRole, content: str,
+         t: float | None = None, uid: int | None = None):
+    s.add(Message(project_id=project_id, sender_role=role, sender_user_id=uid, content=content, timestamp_ref=t))
 
 
 # ---- routes ----
 @app.post("/projects", response_model=Project, tags=["projects"])
-def create_project(body: ProjectCreate, s: Session = Depends(get_session)):
-    p = Project.model_validate(body)
+def create_project(body: ProjectCreate, actor: User | None = Depends(current_user_optional),
+                   s: Session = Depends(get_session)):
+    data = body.model_dump()
+    if actor:
+        if actor.role == SenderRole.BRAND and data["brand_id"] is None:
+            data["brand_id"] = actor.id
+        elif actor.role == SenderRole.PARTNER and data["partner_id"] is None:
+            data["partner_id"] = actor.id
+    p = Project(**data)
     s.add(p); s.commit(); s.refresh(p)
     return p
 
 
 @app.get("/projects", response_model=list[ProjectSummary], tags=["projects"],
          summary="All projects, newest first, with their latest version's review status (UI sidebar)")
-def list_projects(s: Session = Depends(get_session)):
+def list_projects(user_id: int | None = None, brand_id: int | None = None, partner_id: int | None = None,
+                  mine: bool = False, actor: User | None = Depends(current_user_optional),
+                  s: Session = Depends(get_session)):
+    q = select(Project).order_by(Project.id.desc())
+    uid = user_id or (actor.id if mine and actor else None)
+    if uid:
+        q = q.where((Project.brand_id == uid) | (Project.partner_id == uid))
+    if brand_id:
+        q = q.where(Project.brand_id == brand_id)
+    if partner_id:
+        q = q.where(Project.partner_id == partner_id)
+
     out = []
-    for p in s.exec(select(Project).order_by(Project.id.desc())).all():
+    for p in s.exec(q).all():
         v = s.exec(select(VideoVersion).where(VideoVersion.project_id == p.id)
                    .order_by(VideoVersion.version_num.desc())).first()
         job = s.exec(select(EditJob).where(EditJob.project_id == p.id).order_by(EditJob.id.desc())).first()
@@ -111,8 +151,12 @@ def list_projects(s: Session = Depends(get_session)):
             status = "no_video"
         else:
             status = "approved" if v.is_approved else "rejected" if v.is_rejected else "in_review"
-        out.append(ProjectSummary(id=p.id, title=p.title, created_at=p.created_at, review_status=status,
-                                  latest_version=v, latest_job=job))
+        out.append(ProjectSummary(
+            id=p.id, title=p.title, created_at=p.created_at,
+            brand_id=p.brand_id, partner_id=p.partner_id, campaign_id=p.campaign_id,
+            brand=_user_pub(s, p.brand_id), partner=_user_pub(s, p.partner_id),
+            review_status=status, latest_version=v, latest_job=job,
+        ))
     return out
 
 
@@ -122,6 +166,8 @@ def get_project(project_id: int, s: Session = Depends(get_session)):
     where = lambda m: m.project_id == project_id  # noqa: E731
     return ProjectDetail(
         project=p,
+        brand=_user_pub(s, p.brand_id),
+        partner=_user_pub(s, p.partner_id),
         messages=s.exec(select(Message).where(where(Message)).order_by(Message.id)).all(),
         versions=s.exec(select(VideoVersion).where(where(VideoVersion)).order_by(VideoVersion.version_num)).all(),
         active_jobs=s.exec(select(EditJob).where(where(EditJob), EditJob.status.not_in(
@@ -129,10 +175,13 @@ def get_project(project_id: int, s: Session = Depends(get_session)):
 
 
 @app.post("/projects/{project_id}/upload", response_model=EditJob, status_code=202, tags=["videos"],
-          summary="Upload the partner's source video (<=40s, up to 4K); returns a job to poll")
+          summary="Upload the partner's source video (any length, up to 4K); returns a job to poll")
 async def upload(project_id: int, bg: BackgroundTasks, video: UploadFile = File(...),
-                 sender_role: SenderRole = Form(SenderRole.PARTNER), s: Session = Depends(get_session)):
+                 sender_role: SenderRole = Form(SenderRole.PARTNER),
+                 actor: User | None = Depends(current_user_optional),
+                 s: Session = Depends(get_session)):
     _project(s, project_id)
+    role = actor.role if actor else sender_role
     n = (s.exec(select(func.max(VideoVersion.version_num)).where(VideoVersion.project_id == project_id)).one() or 0) + 1
     dest = project_dir(project_id) / f"v{n}_source.mp4"
     with dest.open("wb") as f:
@@ -142,35 +191,41 @@ async def upload(project_id: int, bg: BackgroundTasks, video: UploadFile = File(
     except Exception:
         dest.unlink()
         raise HTTPException(422, "not a readable video file")
-    if info["duration"] > MAX_SECONDS + 0.5:
-        dest.unlink()
-        raise HTTPException(422, f"video is {info['duration']:.1f}s; max is {MAX_SECONDS}s")
 
     v = VideoVersion(project_id=project_id, version_num=n, file_url=to_url(dest))
     s.add(v); s.commit(); s.refresh(v)
     job = EditJob(project_id=project_id, status=JobStatus.UPLOADING, output_version_id=v.id)
-    _log(s, project_id, sender_role, f"Uploaded video v{n} ({info['width']}x{info['height']}, {info['duration']:.1f}s)")
+    _log(s, project_id, role, f"Uploaded video v{n} ({info['width']}x{info['height']}, {info['duration']:.1f}s)",
+         uid=actor.id if actor else None)
     s.add(job); s.commit(); s.refresh(job)
     bg.add_task(process_upload, job.id, v.id)
     return job
 
 
 @app.post("/projects/{project_id}/messages", response_model=Message, tags=["chat"])
-def post_message(project_id: int, body: MessageCreate, s: Session = Depends(get_session)):
+def post_message(project_id: int, body: MessageCreate, actor: User | None = Depends(current_user_optional),
+                 s: Session = Depends(get_session)):
     _project(s, project_id)
-    m = Message(project_id=project_id, **body.model_dump())
+    role = body.sender_role or (actor.role if actor else None)
+    if not role:
+        raise HTTPException(422, "sender_role required when not authenticated")
+    m = Message(project_id=project_id, sender_role=role, sender_user_id=actor.id if actor else None,
+                content=body.content, timestamp_ref=body.timestamp_ref)
     s.add(m); s.commit(); s.refresh(m)
     return m
 
 
 @app.post("/projects/{project_id}/edits", response_model=EditJob, status_code=202, tags=["edits"],
           summary="Request an edit on the latest version; returns a job to poll",
-          description="bbox_* are in 720p-proxy pixels (>=4x4). If omitted, uses the overlapping AI analysis "
-                      "segment (or GroundingDINO text detection for tier2_inpaint when USE_REAL_WORKERS=true). "
-                      "tier2_inpaint spans at most 5.06s (81 frames @16fps).")
+          description="Omit start_sec and end_sec (and optionally tier) to edit the ad spot the AI analysis "
+                      "picked (its first segment). bbox_* are in 720p-proxy pixels (>=4x4). If omitted, uses the "
+                      "overlapping AI analysis segment (or GroundingDINO text detection for tier2_inpaint when "
+                      "USE_REAL_WORKERS=true). Any length: tier2_inpaint is rendered in consecutive "
+                      "VACE_FRAMES-long heavy-node calls. 409 if the AI compliance check rejected the video "
+                      "and no start_sec/end_sec are given.")
 async def create_edit(project_id: int, bg: BackgroundTasks,
-                      start_sec: float = Form(..., ge=0), end_sec: float = Form(..., gt=0),
-                      prompt: str = Form(...), tier: EditTier = Form(...),
+                      start_sec: float | None = Form(None, ge=0), end_sec: float | None = Form(None, gt=0),
+                      prompt: str = Form(...), tier: EditTier | None = Form(None),
                       product: UploadFile = File(..., description="Brand product/logo PNG (alpha respected)"),
                       sender_role: SenderRole = Form(SenderRole.BRAND),
                       bbox_x: int | None = Form(None), bbox_y: int | None = Form(None),
@@ -186,13 +241,24 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
                   .order_by(VideoVersion.version_num.desc())).first()
     if not base or not base.proxy_url:
         raise HTTPException(409, "upload a video and wait for its job to be ready first")
+    segs = (base.analysis or {}).get("segments", [])
+    duration = (await asyncio.to_thread(probe, to_path(base.file_url)))["duration"]
+    if start_sec is None and end_sec is None:  # edit the ad spot the AI picked
+        if not segs:
+            raise HTTPException(422, "no start_sec/end_sec given and the AI analysis found no segment")
+        if not base.analysis.get("compliant", True):  # R3: never auto-edit a video the compliance check rejected
+            raise HTTPException(409, "AI compliance check did not approve this video ("
+                                + "; ".join(base.analysis.get("issues", [])[:5]) + "); give start_sec/end_sec explicitly")
+        start_sec, end_sec = segs[0]["start_sec"], min(segs[0]["end_sec"], duration)
+        tier = tier or EditTier(segs[0]["suggested_tier"])
+    elif start_sec is None or end_sec is None:
+        raise HTTPException(422, "give both start_sec and end_sec, or neither to use the AI-picked segment")
+    if tier is None:
+        raise HTTPException(422, "tier is required when start_sec/end_sec are given")
     if end_sec <= start_sec:
         raise HTTPException(422, "end_sec must be after start_sec")
-    duration = (await asyncio.to_thread(probe, to_path(base.file_url)))["duration"]
     if end_sec > duration + 1e-3:
         raise HTTPException(422, f"end_sec is past the end of the video ({duration:.2f}s)")
-    if tier == EditTier.INPAINT and end_sec - start_sec > VACE_FRAMES / VACE_FPS:
-        raise HTTPException(422, f"tier2_inpaint edits span at most {VACE_FRAMES / VACE_FPS:.2f}s")
 
     box_fields = (bbox_x, bbox_y, bbox_w, bbox_h)
     if any(v is not None for v in box_fields) and any(v is None for v in box_fields):
@@ -213,7 +279,6 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
             raise HTTPException(422, f"bbox is outside the {pw}x{ph} proxy frame")
         bbox: BBox | None = BBox(x=x0, y=y0, w=x1 - x0, h=y1 - y0)
     else:
-        segs = (base.analysis or {}).get("segments", [])
         seg = next((g for g in segs if g["start_sec"] < end_sec and g["end_sec"] > start_sec), None)
         if seg:
             bbox = BBox(**seg["bbox"])

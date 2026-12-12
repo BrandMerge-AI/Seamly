@@ -20,11 +20,150 @@ class SenderRole(str, Enum):
     BRAND = "brand"
 
 
+class SocialPlatform(str, Enum):
+    INSTAGRAM = "instagram"
+    FACEBOOK = "facebook"
+    TIKTOK = "tiktok"
+    YOUTUBE = "youtube"
+
+
+class CampaignStatus(str, Enum):
+    OPEN = "open"
+    CLOSED = "closed"
+
+
+class ProposalStatus(str, Enum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
+    id: int | None = Field(default=None, primary_key=True)
+    email: str = Field(unique=True, index=True)
+    password_hash: str
+    role: SenderRole = Field(index=True)
+    display_name: str
+    handle_or_company: str = ""
+    avatar_url: str = ""
+    bio: str = ""
+    website: str = ""
+    created_at: datetime = Field(default_factory=_now)
+
+
+class UserPublic(SQLModel):
+    """Safe public user representation (excludes password_hash)."""
+    id: int
+    email: str
+    role: SenderRole
+    display_name: str
+    handle_or_company: str
+    avatar_url: str
+    bio: str
+    website: str
+    created_at: datetime
+
+
+class BrandProfile(SQLModel, table=True):
+    """Company / Brand profile (1-to-1 extension for role='brand' users, symmetrical to PartnerProfile)."""
+    __tablename__ = "brand_profiles"
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", unique=True, index=True)
+    company_name: str = ""
+    industry: str = "General"
+    headquarters: str = ""
+    company_size: str = "11-50"
+    default_brand_guidelines: str = ""
+    typical_budget_usd: int = 1000
+    target_niches: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    preferred_platforms: list[str] = Field(default_factory=lambda: ["instagram", "tiktok", "youtube"], sa_column=Column(JSON))
+    brand_logo_png_url: str | None = None
+    social_links: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    is_verified: bool = False
+    updated_at: datetime = Field(default_factory=_now)
+
+
+class PartnerProfile(SQLModel, table=True):
+    __tablename__ = "partner_profiles"
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", unique=True, index=True)
+    niche: str = "General"
+    location: str = ""
+    languages: list[str] = Field(default_factory=lambda: ["en"], sa_column=Column(JSON))
+    categories: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    rate_per_video_usd: int = 500
+    total_followers: int = 0
+    avg_views: int = 0
+    avg_engagement_rate: float = 0.0
+    completed_deals: int = 0
+    rating: float = 5.0
+    is_verified: bool = False
+    updated_at: datetime = Field(default_factory=_now)
+
+
+class SocialAccount(SQLModel, table=True):
+    __tablename__ = "social_accounts"
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    platform: SocialPlatform = Field(index=True)
+    handle: str
+    profile_url: str = ""
+    followers: int = 0
+    following: int = 0
+    posts_count: int = 0
+    avg_views: int = 0
+    avg_likes: int = 0
+    avg_comments: int = 0
+    engagement_rate: float = Field(default=0.0, description="Engagement percentage (e.g. 4.8 = 4.8%)")
+    growth_30d_pct: float = 0.0
+    audience_demographics: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    source: str = Field(default="estimated", description="youtube_api | meta_graph | rapidapi | estimated")
+    last_synced_at: datetime = Field(default_factory=_now)
+
+
+class Campaign(SQLModel, table=True):
+    __tablename__ = "campaigns"
+    id: int | None = Field(default=None, primary_key=True)
+    brand_id: int = Field(foreign_key="users.id", index=True)
+    title: str
+    description: str = ""
+    brand_guidelines: str = ""
+    niche: str = "General"
+    budget_usd: int = 1000
+    min_followers: int = 10000
+    target_platforms: list[str] = Field(default_factory=lambda: ["instagram", "tiktok"], sa_column=Column(JSON))
+    product_name: str = ""
+    product_png_url: str | None = None
+    placement_mode: str = Field(default="surface_object",
+                                description="surface_object | flat_signage | apparel_logo | background_store")
+    product_real_height_cm: float | None = Field(default=None, description="Real product height, for scale")
+    status: CampaignStatus = CampaignStatus.OPEN
+    created_at: datetime = Field(default_factory=_now)
+
+
 class Project(SQLModel, table=True):
     __tablename__ = "projects"
     id: int | None = Field(default=None, primary_key=True)
     title: str
     brand_guidelines: str = ""
+    brand_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    partner_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    campaign_id: int | None = Field(default=None, foreign_key="campaigns.id", index=True)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class CollaborationProposal(SQLModel, table=True):
+    __tablename__ = "proposals"
+    id: int | None = Field(default=None, primary_key=True)
+    campaign_id: int | None = Field(default=None, foreign_key="campaigns.id", index=True)
+    brand_id: int = Field(foreign_key="users.id", index=True)
+    partner_id: int = Field(foreign_key="users.id", index=True)
+    initiated_by: SenderRole
+    pitch: str = ""
+    proposed_rate_usd: int = 500
+    status: ProposalStatus = ProposalStatus.PENDING
+    project_id: int | None = Field(default=None, foreign_key="projects.id")
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -33,6 +172,7 @@ class Message(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     project_id: int = Field(foreign_key="projects.id", index=True)
     sender_role: SenderRole
+    sender_user_id: int | None = Field(default=None, foreign_key="users.id")
     content: str
     timestamp_ref: float | None = Field(default=None, description="Video time (s) the message refers to")
     created_at: datetime = Field(default_factory=_now)
@@ -63,16 +203,33 @@ class EditJob(SQLModel, table=True):
     end_sec: float | None = None
     product_png_url: str | None = None
     output_version_id: int | None = Field(default=None, foreign_key="video_versions.id")
+    driver_used: str | None = Field(default=None, description="Heavy node generator that really ran "
+                                    "('preview_compositor' = no Wan); 'local_tier1' for tier1_planar")
+    qa: dict | None = Field(default=None, sa_column=Column(JSON), description="FinalQAReport from the heavy node")
     error: str | None = None
     created_at: datetime = Field(default_factory=_now)
+
+
+def _ensure_columns(conn, table: str, additions: dict[str, str]):
+    cols = {r[1] for r in conn.execute(text(f"PRAGMA table_info({table})"))}
+    for col, ddl in additions.items():
+        if col not in cols:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
 
 
 def init_db():
     SQLModel.metadata.create_all(engine)
     with engine.begin() as c:  # columns added after a table existed (create_all never alters tables)
-        cols = {r[1] for r in c.execute(text("PRAGMA table_info(video_versions)"))}
-        if "is_rejected" not in cols:
-            c.execute(text("ALTER TABLE video_versions ADD COLUMN is_rejected BOOLEAN NOT NULL DEFAULT 0"))
+        _ensure_columns(c, "video_versions", {"is_rejected": "BOOLEAN NOT NULL DEFAULT 0"})
+        _ensure_columns(c, "projects", {
+            "brand_id": "INTEGER REFERENCES users(id)",
+            "partner_id": "INTEGER REFERENCES users(id)",
+            "campaign_id": "INTEGER REFERENCES campaigns(id)",
+        })
+        _ensure_columns(c, "messages", {"sender_user_id": "INTEGER REFERENCES users(id)"})
+        _ensure_columns(c, "campaigns", {"placement_mode": "VARCHAR NOT NULL DEFAULT 'surface_object'",
+                                         "product_real_height_cm": "FLOAT"})
+        _ensure_columns(c, "edit_jobs", {"driver_used": "VARCHAR", "qa": "JSON"})
 
 
 def get_session():

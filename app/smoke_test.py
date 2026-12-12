@@ -1,8 +1,9 @@
 """Smoke test over real HTTP: create project -> upload 4K -> analyze -> chat -> tier2 + tier1 edits
--> poll -> ready -> Range request -> approve. Uses the mock AI server.
+-> poll -> ready -> Range request -> approve. Uses the heavy node in preview mode (no Wan, no LM Studio needed:
+the planner falls back to its heuristic plan).
 
 Run from repo root:  python app/smoke_test.py
-Starts the mock AI server (:8001) and the API (:8000) if they aren't already running.
+Starts the heavy node (:8001, preview) and the API (:8000) if they aren't already running.
 Writes to the real seamly.db / storage/ (dev data).
 """
 import os
@@ -72,6 +73,9 @@ def main():
             poll(c, job["id"])
             v1 = c.get(f"/projects/{pid}").json()["versions"][0]
             assert v1["proxy_url"] and v1["analysis"]["segments"], v1
+            plan = v1["analysis"]["plan"]  # raw EditPlanJSON from the heavy node, mapped per R1/R2
+            print(f"  plan: {plan['routing_pipeline']} {plan['adspot_start_sec']}-{plan['adspot_end_sec']}s "
+                  f"bbox_norm={plan['mask_bbox_norm']} safety={plan['compliance']['brand_safety_score']}")
 
             c.post(f"/projects/{pid}/messages", json={"sender_role": "brand", "content": "Can we put our can on the table at 0:02?",
                                                       "timestamp_ref": 2.0}).raise_for_status()
@@ -79,8 +83,8 @@ def main():
             print("validation")
             with open(png, "rb") as f:
                 r = c.post(f"/projects/{pid}/edits", files={"product": f},
-                           data={"start_sec": 1, "end_sec": 7, "prompt": "x", "tier": "tier2_inpaint"})
-            assert r.status_code == 422 and "5.06" in r.text, r.text
+                           data={"start_sec": 1, "prompt": "x", "tier": "tier2_inpaint"})
+            assert r.status_code == 422 and "both" in r.text, r.text
             r = c.post(f"/projects/{pid}/edits", files={"product": ("p.png", b"not an image")},
                        data={"start_sec": 1, "end_sec": 3, "prompt": "x", "tier": "tier2_inpaint"})
             assert r.status_code == 422, r.text
@@ -90,12 +94,16 @@ def main():
                                  "bbox_x": 0, "bbox_y": 0, "bbox_w": 1, "bbox_h": 1})
             assert r.status_code == 422 and "too small" in r.text, r.text
 
-            print("tier2 edit (bbox from analysis)")
+            print("tier2 edit (interval, tier and bbox all picked by the AI analysis)")
             with open(png, "rb") as f:
                 job = c.post(f"/projects/{pid}/edits", files={"product": f},
-                             data={"start_sec": 2, "end_sec": 7, "prompt": "soda can on the table",
-                                   "tier": "tier2_inpaint"}).raise_for_status().json()
-            v2_id = poll(c, job["id"])["output_version_id"]
+                             data={"prompt": "soda can on the table"}).raise_for_status().json()
+            seg = v1["analysis"]["segments"][0]
+            assert (job["start_sec"], job["end_sec"], job["tier"]) == (seg["start_sec"], seg["end_sec"], "tier2_inpaint"), job
+            j2 = poll(c, job["id"])
+            v2_id = j2["output_version_id"]
+            print(f"  driver_used={j2['driver_used']}  qa={j2['qa']['recommended_action']}")
+            assert j2["driver_used"] and j2["qa"] and "qa_passed" in j2["qa"], j2
 
             print("tier1 edit (explicit bbox, 8s span)")
             with open(png, "rb") as f:

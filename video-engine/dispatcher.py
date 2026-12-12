@@ -38,7 +38,10 @@ def venv_python(venv: str) -> Path:
     return exe
 
 
-async def run_gpu(cmd: list, timeout: float | None = 1800) -> subprocess.CompletedProcess:
+GPU_STAGE_TIMEOUT = float(os.environ.get("GPU_STAGE_TIMEOUT_SEC", "7200"))  # long tier1 ranges track for minutes
+
+
+async def run_gpu(cmd: list, timeout: float | None = GPU_STAGE_TIMEOUT) -> subprocess.CompletedProcess:
     """Run one GPU stage to completion while holding the GPU lock."""
     env = {**os.environ, "HF_HUB_DISABLE_SYMLINKS_WARNING": "1", "PYTHONIOENCODING": "utf-8"}
     async with GPU_LOCK:

@@ -109,10 +109,14 @@ def extract_slice(src: str, start_sec: float, end_sec: float, out: str) -> str:
     """Frame-exact video-only slice at native resolution (audio stays in the original)."""
     info = probe(src)
     s, e = frame_range(info, start_sec, end_sec)
-    # trim by frame index (not -ss) so extract and splice agree on the exact same frames
-    run([FFMPEG, "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-an",
-         "-vf", f"trim=start_frame={s}:end_frame={e},setpts=PTS-STARTPTS",
+    # Seek to half a frame before frame s (CFR: frame s is the first one at or after it) so late slices
+    # of long videos don't decode from 0; trim then counts frames, so extract and splice agree exactly.
+    seek = ["-ss", f"{float((s - 0.5) / info['fps']):.6f}"] if s else []
+    run([FFMPEG, "-y", "-v", "error", *seek, "-i", src, "-map", "0:v:0", "-an",
+         "-vf", f"trim=end_frame={e - s},setpts=PTS-STARTPTS",
          *encode_args(info), out])
+    if probe(out)["nb_frames"] != e - s:
+        raise RuntimeError(f"slice {start_sec}-{end_sec}s has {probe(out)['nb_frames']} frames, expected {e - s}")
     return out
 
 
@@ -160,24 +164,28 @@ def frame_writer(out: str, info: dict, extra: list[str] | None = None):
             raise RuntimeError(f"ffmpeg encode failed:\n{err.decode()[-2000:]}")
 
 
-def splice(src: str, edited: str, start_sec: float, end_sec: float, out: str) -> str:
-    """Replace frames [start,end) of src with `edited`; audio is stream-copied untouched.
+def splice(src: str, edited: str | list[str], start_sec: float, end_sec: float, out: str) -> str:
+    """Replace frames [start,end) of src with `edited` (one slice, or consecutive slices that together
+    cover [start,end)); audio is stream-copied untouched.
 
-    shortcut: re-encodes the whole video stream (one pass, matched codec/colour) instead of a
-    keyframe-aware smart cut; fine for <=40s clips, upgrade if render time matters.
+    shortcut: re-encodes the whole video stream once (one pass, matched codec/colour) instead of a
+    keyframe-aware smart cut; cost grows with video length, upgrade if long-video renders get slow.
     """
     info = probe(src)
     s, e = frame_range(info, start_sec, end_sec)
-    if probe(edited)["nb_frames"] != e - s:
-        raise ValueError(f"edited slice has {probe(edited)['nb_frames']} frames, expected {e - s}")
+    edited = [edited] if isinstance(edited, str) else edited
+    got = sum(probe(p)["nb_frames"] for p in edited)
+    if got != e - s:
+        raise ValueError(f"edited slices have {got} frames, expected {e - s}")
     parts, chains = [], []
     if s > 0:
         chains.append(f"[0:v]trim=end_frame={s},setpts=PTS-STARTPTS,setsar=1[a]"); parts.append("[a]")
-    chains.append("[1:v]setpts=PTS-STARTPTS,setsar=1[b]"); parts.append("[b]")
+    for i in range(len(edited)):
+        chains.append(f"[{i + 1}:v]setpts=PTS-STARTPTS,setsar=1[b{i}]"); parts.append(f"[b{i}]")
     if e < info["nb_frames"]:
         chains.append(f"[0:v]trim=start_frame={e},setpts=PTS-STARTPTS,setsar=1[c]"); parts.append("[c]")
     graph = ";".join(chains) + f";{''.join(parts)}concat=n={len(parts)}:v=1:a=0[v]"
-    run([FFMPEG, "-y", "-v", "error", "-i", src, "-i", edited, "-filter_complex", graph,
+    run([FFMPEG, "-y", "-v", "error", "-i", src, *[a for p in edited for a in ("-i", p)], "-filter_complex", graph,
          "-map", "[v]", "-map", "0:a?", "-c:a", "copy", "-r", str(info["fps"]),
          *encode_args(info), "-map_metadata", "0", "-movflags", "+faststart", out])
     return out

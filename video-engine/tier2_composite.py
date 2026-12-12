@@ -3,6 +3,7 @@
 USE_REAL_WORKERS=true: SAM 2 per-frame masks (VACE mask + composite alpha follow the object),
 Real-ESRGAN x2 on the patch when the crop is much larger than 832x480, RIFE back to source FPS.
 Otherwise: static bbox mask and ffmpeg frame duplication (fast, no GPU models).
+run_tier2_range splits an edit of any length into consecutive VACE_FRAMES-long /v1/vace/inpaint calls.
 """
 import asyncio
 import math
@@ -13,10 +14,10 @@ import cv2
 import numpy as np
 
 import dispatcher
-from ai_client import inpaint
+from ai_client import vace_inpaint
 from proxy import make_proxy
 from shared.schemas import VACE_FPS, VACE_FRAMES, VACE_H, VACE_W, BBox
-from slicer import FFMPEG, _matrix, frame_writer, probe, read_frames, run
+from slicer import FFMPEG, _matrix, extract_slice, frame_range, frame_writer, probe, read_frames, run
 
 FEATHER_PX = 12
 ESRGAN_ABOVE = 1.5  # upscale the patch with Real-ESRGAN when the crop is >1.5x the VACE size
@@ -119,12 +120,46 @@ def _crop_mask(mask: np.ndarray, crop_proxy: tuple[float, float, float, float], 
     return cv2.warpAffine(mask.astype(np.float32), M, size, flags=cv2.INTER_LINEAR)
 
 
+async def run_tier2_range(src: str, proxy: str, start_sec: float, end_sec: float, bbox: BBox | None,
+                          prompt: str, product_png: str, workdir: str, mask_mode: str = "auto",
+                          job_id: str = "0", negative_prompt: str = "") -> tuple[list[str], str]:
+    """Tier 2 over [start_sec, end_sec) of any length: near-equal consecutive chunks that each fit one
+    /v1/vace/inpaint call, rendered in order. The object box tracked at the end of a chunk seeds the next one,
+    and its last generated frame is the next chunk's anchor (when the crop stays the same).
+    Returns (edited native slices in order, for slicer.splice; heavy node driver_used).
+    """
+    info, pinfo = await asyncio.to_thread(probe, src), await asyncio.to_thread(probe, proxy)
+    s, e = frame_range(info, start_sec, end_sec)
+    per = max(1, math.floor((VACE_FRAMES - 1) * float(info["fps"]) / VACE_FPS))  # native frames per call
+    k = math.ceil((e - s) / per)
+    cuts = [s + round(i * (e - s) / k) for i in range(k + 1)]
+    parts, anchor, drivers = [], None, set()
+    for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
+        wd = Path(workdir) / f"chunk{i:03d}"; wd.mkdir(parents=True, exist_ok=True)
+        t0, t1 = a / info["fps"], b / info["fps"]  # Fractions: frame_range maps them back to exactly a, b
+        native = await asyncio.to_thread(extract_slice, src, t0, t1, str(wd / "slice.mp4"))
+        proxy_slice = await asyncio.to_thread(extract_slice, proxy, t0, t1, str(wd / "proxy_slice.mp4"))
+        print(f"tier2 chunk {i + 1}/{k}: frames {a}-{b}")
+        out, bbox, anchor, driver = await run_tier2(
+            native, bbox, (pinfo["width"], pinfo["height"]), prompt, product_png, str(wd / "edited.mp4"), str(wd),
+            proxy_slice=proxy_slice, mask_mode=mask_mode, job_id=job_id, chunk_id=f"c{i:03d}", anchor=anchor,
+            negative_prompt=negative_prompt)
+        parts.append(out)
+        drivers.add(driver)
+    return parts, ", ".join(sorted(drivers))
+
+
 async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int], prompt: str,
                     product_png: str, out: str, workdir: str, proxy_slice: str | None = None,
-                    mask_mode: str = "auto") -> str:
-    """slice_path: native-res slice (from slicer.extract_slice). bbox: in proxy coords (or None for DINO).
-    proxy_slice: the same frames cut from the 720p proxy (auto-generated if omitted when USE_REAL_WORKERS).
-    mask_mode: 'auto' | 'sam2' | 'dino' | 'box'.
+                    mask_mode: str = "auto", job_id: str = "0", chunk_id: str = "c000",
+                    anchor: tuple[tuple, str] | None = None,
+                    negative_prompt: str = "") -> tuple[str, BBox, tuple[tuple, str], str]:
+    """slice_path: native-res slice of at most one /v1/vace/inpaint call (VACE_FRAMES @16fps).
+    bbox: in proxy coords (or None for DINO). proxy_slice: the same frames cut from the 720p proxy
+    (auto-generated if omitted when USE_REAL_WORKERS). mask_mode: 'auto' | 'sam2' | 'dino' | 'box'.
+    anchor: (crop, png) from the previous chunk; sent only if this chunk's crop is the same (§4.2).
+    Returns (out, box of the object on the slice's last frame in proxy coords, anchor for the next chunk,
+    heavy node driver_used).
     """
     wd = Path(workdir); wd.mkdir(parents=True, exist_ok=True)
     info = await asyncio.to_thread(probe, slice_path)
@@ -133,7 +168,7 @@ async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int
     if (n - 1) / info["fps"] > VACE_FRAMES / VACE_FPS + 1e-6:
         raise ValueError(f"slice is {n / info['fps']:.2f}s; VACE takes at most {VACE_FRAMES / VACE_FPS:.2f}s")
 
-    masks = None  # None = static bbox
+    masks, last_box = None, None  # masks None = static bbox
     if dispatcher.USE_REAL_WORKERS and mask_mode != "box":
         if not proxy_slice:
             proxy_slice = str(wd / "auto_proxy_slice.mp4")
@@ -161,6 +196,7 @@ async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int
         require_sam = (mask_mode in ("sam2", "dino")) or (bbox is None)
         masks = _prepare_masks(raw_masks, bbox, require_sam=require_sam)
         if masks is not None and (boxes := [b for b in sam["boxes"] if b]):  # crop holds object on every frame
+            last_box = BBox(x=boxes[-1][0], y=boxes[-1][1], w=boxes[-1][2], h=boxes[-1][3])
             x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
             x1, y1 = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
             bbox = BBox(x=x0, y=y0, w=max(1, x1 - x0), h=max(1, y1 - y0))
@@ -177,8 +213,18 @@ async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int
     crop_mp4, mask_mp4 = str(wd / "vace_in.mp4"), str(wd / "vace_mask.mp4")
     await asyncio.to_thread(_make_vace_inputs, slice_path, info, wd, (bx, by, bw, bh), (cx, cy, cw, ch),
                             crop_proxy, masks, color, crop_mp4, mask_mp4)
-    raw_vace = wd / "vace_out_raw.mp4"  # inpaint: network wait, no thread needed
-    raw_vace.write_bytes(await inpaint(crop_mp4, mask_mp4, product_png, prompt))
+    raw_vace = wd / "vace_out_raw.mp4"  # network wait, no thread needed
+    crop = (cx, cy, cw, ch)
+    kx, ky = VACE_W / cw, VACE_H / ch
+    mask_norm = [(bx - cx) * kx / VACE_W, (by - cy) * ky / VACE_H, (bx + bw - cx) * kx / VACE_W, (by + bh - cy) * ky / VACE_H]
+    driver = await vace_inpaint(job_id, chunk_id, crop_mp4, mask_mp4, product_png, prompt, str(raw_vace),
+                                negative_prompt=negative_prompt, mask_bbox_norm=mask_norm,
+                                anchor_png=anchor[1] if anchor and anchor[0] == crop else None)
+    # last *active* 16 fps frame (the input is padded to VACE_FRAMES by cloning) anchors the next chunk
+    last = min(VACE_FRAMES, math.ceil(n * VACE_FPS / float(info["fps"]))) - 1
+    next_anchor = str(wd / "anchor.png")
+    await asyncio.to_thread(run, [FFMPEG, "-y", "-v", "error", "-i", str(raw_vace), "-vf",
+                                  f"select=eq(n\\,{last})", "-frames:v", "1", next_anchor])
     patch_vace = wd / "vace_out.mp4"
     await asyncio.to_thread(match_colors, crop_mp4, str(raw_vace), wd / "vace_mask", info, str(patch_vace))
 
@@ -189,7 +235,7 @@ async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int
         await asyncio.to_thread(interpolate_fps, str(patch_vace), patch, (cw, ch), info["fps"], n, color)
     await asyncio.to_thread(_composite, slice_path, info, patch, (bx, by, bw, bh), (cx, cy, cw, ch),
                             crop_proxy, masks, out)
-    return out
+    return out, last_box or bbox, (crop, next_anchor), driver
 
 
 def match_colors(sent_mp4: str, got_mp4: str, mask_dir: Path, info: dict, out_mp4: str) -> np.ndarray:
@@ -199,7 +245,7 @@ def match_colors(sent_mp4: str, got_mp4: str, mask_dir: Path, info: dict, out_mp
     vinfo = {**info, "width": VACE_W, "height": VACE_H}
     sent, got = list(read_frames(sent_mp4, vinfo)), list(read_frames(got_mp4, vinfo))
     if len(got) != VACE_FRAMES:
-        raise RuntimeError(f"/inpaint patch decodes to {len(got)} frames, expected {VACE_FRAMES}")
+        raise RuntimeError(f"/v1/vace/inpaint patch decodes to {len(got)} frames, expected {VACE_FRAMES}")
     grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
     xs, ys = [], []
     for j in range(0, VACE_FRAMES, 4):

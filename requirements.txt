@@ -7,3 +7,5 @@ numpy
 httpx
 sqlmodel
 python-dotenv
+Pillow
+requests

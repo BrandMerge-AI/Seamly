@@ -18,7 +18,7 @@ import torch
 ENGINE = Path(__file__).resolve().parents[1]
 CKPT = ENGINE / "weights" / "cotracker3_offline.pth"
 MODEL_HW = (384, 512)  # CoTracker3's working resolution; resize on CPU so the GPU never sees 720p
-WINDOW = 32            # frames per pass (~2.8 GB VRAM in bf16; safe for 8GB laptop GPUs on 40s clips)
+WINDOW = 32            # frames per pass (~2.8 GB VRAM in bf16); only one window is ever held in RAM
 
 
 def main():
@@ -30,12 +30,14 @@ def main():
     x, y, w, h = (float(v) for v in a.box.split(","))
 
     cap = cv2.VideoCapture(a.video)
-    frames = []
-    while (ok := cap.read())[0]:
-        H, W = ok[1].shape[:2]
-        frames.append(cv2.resize(cv2.cvtColor(ok[1], cv2.COLOR_BGR2RGB), MODEL_HW[::-1], interpolation=cv2.INTER_AREA))
-    cap.release()
-    if not frames:
+
+    def read():  # streamed, so clips of any length fit in RAM
+        ok, f = cap.read()
+        return cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2RGB), MODEL_HW[::-1], interpolation=cv2.INTER_AREA) if ok else None
+
+    W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    buf = [read()]
+    if buf[0] is None:
         raise SystemExit(f"cannot read {a.video}")
     sx, sy = MODEL_HW[1] / W, MODEL_HW[0] / H
 
@@ -47,24 +49,25 @@ def main():
     from cotracker.predictor import CoTrackerPredictor
     model = CoTrackerPredictor(checkpoint=str(CKPT), offline=True, window_len=60).to("cuda").eval()
 
-    T = len(frames)
-    tracks = np.zeros((T, len(pts0), 2), np.float32)
-    vis = np.zeros((T, len(pts0)), bool)
-    tracks[0], vis[0] = pts0 * [sx, sy], True
-    s = 0
+    tracks, vis = [np.float32(pts0 * [sx, sy])], [np.ones(len(pts0), bool)]
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-        while s < T - 1:
-            e = min(s + WINDOW, T)
-            clip = torch.from_numpy(np.stack(frames[s:e])).permute(0, 3, 1, 2)[None].float().cuda()
-            q = torch.from_numpy(np.concatenate([np.zeros((len(pts0), 1), np.float32), tracks[s]], 1))[None].cuda()
+        while True:
+            while len(buf) < WINDOW and (f := read()) is not None:
+                buf.append(f)
+            if len(buf) < 2:
+                break
+            clip = torch.from_numpy(np.stack(buf)).permute(0, 3, 1, 2)[None].float().cuda()
+            q = torch.from_numpy(np.concatenate([np.zeros((len(pts0), 1), np.float32), tracks[-1]], 1))[None].cuda()
             tr, vi = model(clip, queries=q)
-            tracks[s:e], vis[s:e] = tr[0].float().cpu().numpy(), vi[0].float().cpu().numpy() > 0.5
-            vis[s] = True
-            s = e - 1  # next window starts from this window's last frame
+            tracks += list(tr[0, 1:].float().cpu().numpy())
+            vis += list(vi[0, 1:].float().cpu().numpy() > 0.5)
+            buf = buf[-1:]  # next window starts from this window's last frame
             del clip, q, tr, vi
             torch.cuda.empty_cache()
+    cap.release()
 
-    tracks /= [sx, sy]  # back to proxy px
+    T = len(tracks)
+    tracks = (np.stack(tracks) / [sx, sy]).astype(np.float32)  # back to proxy px
     out, Hm = [], np.eye(3)
     for t in range(T):
         v = vis[t]

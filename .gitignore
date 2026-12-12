@@ -7,3 +7,16 @@ storage/
 video-engine/envs/
 video-engine/weights/
 video-engine/bin/
+# from BrandMerge-AI/Seamly (Radu)
+*.pyc
+venv/
+output/
+gateway_storage/
+*.mp4
+*.mov
+*.mkv
+# AI-assistant instruction files stay out of the team repo
+AI.md
+CLAUDE.md
+GEMINI.md
+.claude/
