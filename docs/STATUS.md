@@ -93,3 +93,10 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
   generation cannot be used on video files (they need engine motion vectors and depth).
 - Upscaling on the gateway: `realesrgan-ncnn-vulkan` (NVIDIA and AMD, single exe) is already detected by
   `upscale_compositor.py`.
+
+### Website login (2026-12-12, late evening)
+- `web/` login/signup/profile now use the real platform API (`app/auth.py`, run on **port 8002** next to the
+  gateway on 8000). Before this the site accepted any password. Verified in the browser: wrong password rejected,
+  right password logs in, session survives reload, profile save persists, logout, new account, duplicate email (409),
+  deleted account's token logs the user out.
+- Known limit: brands have no niche field in the API, so a brand's niche edit is kept only in the browser.

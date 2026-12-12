@@ -5,7 +5,7 @@ import { ArrowRight, Building2, Loader2, Lock, Mail, ShieldCheck, Sparkles, Targ
 import { PageShell } from '../components/layout/PageShell';
 import { Field, PasswordField, RoleSwitch } from '../components/auth/AuthFields';
 import { validateAuth, type AuthMode, type AuthValues, type FieldErrors } from '../components/auth/authSchema';
-import { useAuth } from '../context/AuthContext';
+import { AuthError, useAuth } from '../context/AuthContext';
 import type { UserRole } from '../types/agent';
 
 const COPY = {
@@ -68,6 +68,7 @@ export const LoginPage: React.FC = () => {
   const [touched, setTouched] = useState(false);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState('');
+  const [formError, setFormError] = useState('');
 
   // Keep `state.from` (set by ProtectedAgentRoute) when switching tab/role via the URL.
   const setParam = (key: 'mod' | 'rol', value: string) => {
@@ -77,6 +78,7 @@ export const LoginPage: React.FC = () => {
     setErrors({});
     setTouched(false);
     setStatus('');
+    setFormError('');
   };
 
   const update = <K extends keyof AuthValues>(key: K, v: AuthValues[K]) => {
@@ -97,9 +99,17 @@ export const LoginPage: React.FC = () => {
       return;
     }
     setPending(true);
+    setFormError('');
     setStatus(mode === 'cont' ? 'Îți creăm profilul…' : 'Te autentificăm…');
-    // Demo only: the password is validated locally and never stored or sent.
-    const user = await (mode === 'cont' ? signup : login)({ role, email: values.email, name: values.name, company: values.company });
+    let user;
+    try {
+      user = await (mode === 'cont' ? signup : login)({ role, email: values.email, password: values.password, name: values.name, company: values.company });
+    } catch (err) {
+      setPending(false);
+      setStatus('');
+      setFormError(err instanceof AuthError ? err.message : 'Ceva n-a mers. Încearcă din nou.');
+      return;
+    }
     setStatus(mode === 'cont' ? 'Profilul a fost creat! Te redirecționăm…' : 'Autentificare reușită! Te redirecționăm…');
     const from = (location.state as { from?: Location } | null)?.from;
     navigate(from ? from.pathname + from.search + from.hash : user.role === 'brand' ? '/studio' : '/profil', { replace: true });
@@ -215,6 +225,7 @@ export const LoginPage: React.FC = () => {
                   {mode === 'cont' ? c.contSubmit : c.loginSubmit}
                   {!pending && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
                 </button>
+                {formError && <p role="alert" className="rounded-xl border border-[#ff7ac6]/40 bg-[#ff7ac6]/10 px-3 py-2 text-sm text-[#ff9fd5]">{formError}</p>}
                 <p role="status" aria-live="polite" className={`text-sm text-center min-h-[1.25rem] ${status ? 'text-[var(--green)]' : ''}`}>{status}</p>
               </form>
 
@@ -224,7 +235,7 @@ export const LoginPage: React.FC = () => {
                   {mode === 'cont' ? 'Autentifică-te' : 'Creează unul gratuit'}
                 </button>
               </p>
-              <p className="text-xs text-center text-[var(--dim)]">Demo: datele rămân doar în acest browser, nimic nu este trimis către un server.</p>
+              <p className="text-xs text-center text-[var(--dim)]">Conturi demo, parola <span className="font-mono">seamly123</span>: <span className="font-mono">brand@pepsi.demo</span> (brand), <span className="font-mono">elena@creator.demo</span> (creator).</p>
             </div>
           </section>
         </div>

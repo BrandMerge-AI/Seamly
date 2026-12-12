@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown, Menu, Sparkles, X, Building2, Users } from 'lucide-react';
 import { SeamlyLogo } from './SeamlyLogo';
+import { useAuth } from '../context/AuthContext';
 
 const links = [
   { to: '/#cum', label: 'Cum funcționează', match: (p: string, h: string) => p === '/' && h === '#cum' },
@@ -25,6 +26,8 @@ const useLiquid = () =>
 
 export const Navbar: React.FC = () => {
   const { pathname, hash } = useLocation();
+  const { session, logout } = useAuth();
+  const me = session?.user;
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const [discOpen, setDiscOpen] = useState(false);
@@ -129,8 +132,17 @@ export const Navbar: React.FC = () => {
         </ul>
 
         <div className="ml-auto lg:ml-2 flex items-center gap-1.5">
-          <Link to="/login" className={`${pill.replace('inline-flex', 'hidden sm:inline-flex')} whitespace-nowrap text-[var(--muted)] hover:text-[var(--ink)] hover:bg-white/[.06]`}>Intră în cont</Link>
-          <Link to="/login?mod=cont" className="btn btn-primary btn-shine !min-h-[42px] !px-4 sm:!px-5 text-sm whitespace-nowrap">Începe gratuit</Link>
+          {me ? (
+            <>
+              <button type="button" onClick={logout} className={`${pill.replace('inline-flex', 'hidden sm:inline-flex')} whitespace-nowrap text-[var(--muted)] hover:text-[var(--ink)] hover:bg-white/[.06]`}>Ieși din cont</button>
+              <Link to="/profil" className="btn btn-primary btn-shine !min-h-[42px] !px-4 sm:!px-5 text-sm whitespace-nowrap max-w-[14rem] truncate">{me.role === 'brand' ? me.company || me.name : me.name}</Link>
+            </>
+          ) : (
+            <>
+              <Link to="/login" className={`${pill.replace('inline-flex', 'hidden sm:inline-flex')} whitespace-nowrap text-[var(--muted)] hover:text-[var(--ink)] hover:bg-white/[.06]`}>Intră în cont</Link>
+              <Link to="/login?mod=cont" className="btn btn-primary btn-shine !min-h-[42px] !px-4 sm:!px-5 text-sm whitespace-nowrap">Începe gratuit</Link>
+            </>
+          )}
           <button
             type="button"
             className="lg:hidden grid place-items-center w-11 h-11 rounded-full text-[var(--ink)] hover:bg-white/[.08]"
@@ -174,8 +186,17 @@ export const Navbar: React.FC = () => {
                 ))}
               </ul>
               <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[var(--line)] pt-3">
-                <Link to="/login" className="btn btn-ghost">Intră în cont</Link>
-                <Link to="/login?mod=cont" className="btn btn-primary btn-shine">Începe gratuit</Link>
+                {me ? (
+                  <>
+                    <button type="button" onClick={logout} className="btn btn-ghost">Ieși din cont</button>
+                    <Link to="/profil" className="btn btn-primary btn-shine">Profilul meu</Link>
+                  </>
+                ) : (
+                  <>
+                    <Link to="/login" className="btn btn-ghost">Intră în cont</Link>
+                    <Link to="/login?mod=cont" className="btn btn-primary btn-shine">Începe gratuit</Link>
+                  </>
+                )}
               </div>
             </motion.div>
           </>

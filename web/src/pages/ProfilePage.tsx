@@ -22,20 +22,24 @@ const PAST = [
   { brand: 'GlowBotanica Lab', what: 'Ser pe raft · 1 clip', status: 'În aprobare', safety: 'Audit în curs' },
 ];
 
-const ProfileForm: React.FC<{ user: SessionUser; onSave: (p: Partial<SessionUser>) => void }> = ({ user, onSave }) => {
+const ProfileForm: React.FC<{ user: SessionUser; onSave: (p: Partial<SessionUser>) => Promise<void> }> = ({ user, onSave }) => {
   const [form, setForm] = useState({ name: user.name, company: user.company ?? '', handle: user.handle ?? '', zone: user.zone ?? 'RO', niche: user.niche ?? '', bio: user.bio ?? '' });
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(false), 2500); return () => clearTimeout(t); }, [saved]);
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (form.name.trim().length < 2) { setError('Completează numele afișat (minim 2 caractere).'); return; }
     setError('');
     const handle = form.handle.trim();
-    onSave({ ...form, name: form.name.trim(), handle: handle && !handle.startsWith('@') ? '@' + handle : handle });
-    setSaved(true);
+    try {
+      await onSave({ ...form, name: form.name.trim(), handle: handle && !handle.startsWith('@') ? '@' + handle : handle });
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nu am putut salva profilul.');
+    }
   };
 
   return (

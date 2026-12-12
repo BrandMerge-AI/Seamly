@@ -23,7 +23,13 @@ npx vitest run     # 13 tests
     `ffmpeg -i original.mp4 -i ai.mp4 -filter_complex "[0:v]trim=0:15,setpts=PTS-STARTPTS,fps=24,scale=720:1280,setsar=1[b];[1:v]trim=0:15,setpts=PTS-STARTPTS,fps=24,setsar=1[a];[b][a]hstack" -t 15 compare.mp4`
   - `original.mp4`, `customized.mp4` (15 s each, the download), `poster.jpg`.
   - Real gateway results come as two files, so they use two synced `<video>` elements (re-synced every frame).
-- **Login is a demo:** the session lives in localStorage; nothing is sent anywhere.
+- **Login is real:** it uses the platform API in `app/` (JWT, PBKDF2-hashed passwords, SQLite `seamly.db`).
+  Run it on port 8002, because the video gateway already uses 8000:
+  `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8002`
+  (other address: `VITE_API_URL`). Login, signup, profile edits (`PATCH /auth/me`) and logout all go through it;
+  the token and user are kept in localStorage (`seamly_token`, `seamly_session`) and re-checked with `/auth/me`
+  on every page load. Seeded demo accounts use password `seamly123`, e.g. `brand@pepsi.demo`, `elena@creator.demo`
+  (`GET /auth/demo-accounts`). The API calls creators `partner`. If the API is down the form says so.
 
 ## Layout
 
