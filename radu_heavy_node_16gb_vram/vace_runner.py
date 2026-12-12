@@ -243,7 +243,9 @@ class Wan21VACERunner:
             )
         else:
             print(f"[Wan 2.1 VACE] Loading diffusers directory: {self.wan_model_path}")
-            pipe = WanVACEPipeline.from_pretrained(self.wan_model_path, torch_dtype=torch.bfloat16)
+            # Wan's VAE is meant to run in fp32 (diffusers' Wan examples); the rest in bf16.
+            vae = AutoencoderKLWan.from_pretrained(self.wan_model_path, subfolder="vae", torch_dtype=torch.float32)
+            pipe = WanVACEPipeline.from_pretrained(self.wan_model_path, vae=vae, torch_dtype=torch.bfloat16)
             pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=3.0)
 
         pipe.vae.enable_tiling()
@@ -319,15 +321,23 @@ class Wan21VACERunner:
         ensure_vram_for_wan21(required_free_mb=12500)
         hub_repo = self.detect_hub_repo_id()
 
-        # If pipeline already holds transformer in CPU offload, temporarily clear VRAM for UMT5 encode
         torch.cuda.empty_cache()
-        prompt_embeds_cpu, neg_embeds_cpu = self._encode_prompts_and_free_umt5(
-            prompt=vace_prompt,
-            negative_prompt=negative_prompt,
-            hub_repo=hub_repo,
-        )
-
-        pipe = self._load_vace_transformer_and_vae(hub_repo)
+        if self.is_gguf_file():
+            # GGUF has no text encoder: encode once with a separate UMT5, then free it before the DiT loads.
+            prompt_embeds_cpu, neg_embeds_cpu = self._encode_prompts_and_free_umt5(
+                prompt=vace_prompt,
+                negative_prompt=negative_prompt,
+                hub_repo=hub_repo,
+            )
+            pipe = self._load_vace_transformer_and_vae(hub_repo)
+            text_kw: Dict[str, Any] = {
+                "prompt_embeds": prompt_embeds_cpu.to("cuda", dtype=torch.bfloat16),
+                "negative_prompt_embeds": neg_embeds_cpu.to("cuda", dtype=torch.bfloat16),
+            }
+        else:
+            # Diffusers folder ships its own UMT5; the pipeline encodes and CPU-offloads it per call.
+            pipe = self._load_vace_transformer_and_vae(hub_repo)
+            text_kw = {"prompt": vace_prompt, "negative_prompt": negative_prompt}
         ref_imgs: List[Image.Image] = []
         if brand_ref_png_path and brand_ref_png_path.exists():
             ref_imgs.append(Image.open(brand_ref_png_path).convert("RGB"))
@@ -342,9 +352,6 @@ class Wan21VACERunner:
         out_frames: List[Image.Image] = list(frames)
         cursor = 0
         win_idx = 0
-
-        p_emb = prompt_embeds_cpu.to("cuda", dtype=torch.bfloat16)
-        n_emb = neg_embeds_cpu.to("cuda", dtype=torch.bfloat16)
 
         while cursor < total_f:
             end = min(total_f, cursor + win_len)
@@ -373,8 +380,7 @@ class Wan21VACERunner:
                     video=sub_f,
                     mask=sub_m,
                     reference_images=ref_imgs if ref_imgs else None,
-                    prompt_embeds=p_emb,
-                    negative_prompt_embeds=n_emb,
+                    **text_kw,
                     height=target_h,
                     width=target_w,
                     num_frames=len(sub_f),
@@ -401,7 +407,7 @@ class Wan21VACERunner:
             cursor += step_len
             win_idx += 1
 
-        del p_emb, n_emb
+        del text_kw
         torch.cuda.empty_cache()
         return out_frames
 

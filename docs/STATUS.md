@@ -33,6 +33,11 @@ Gateway (:8000) → heavy node (:8001) → LM Studio, on one laptop over localho
   Grounded-SAM2 installed on the gateway, the mask comes from that text and excludes the person; the
   preview compositor just fills the box.
 - **QA fails preview renders** — correctly: it compares a flat 2D paste against a photorealistic Wan prompt.
+- **Wan 2.1 VACE 1.3B (2026-12-12):** project venv `.venv` (torch 2.11 cu128, diffusers 0.43) is set up and
+  `vace_runner` can load a diffusers folder (`--vace-driver diffusers --wan-model-path "D:\LLM AI Models\Wan-AI\Wan2.1-VACE-1.3B-diffusers"`),
+  using the folder's own text encoder. The 19 GB download (11.4 GB text encoder, 7.2 GB fp32 transformer, 0.5 GB VAE)
+  was paused at ~150 MB: the laptop was on a phone hotspot at 0.02–0.46 MB/s. Resume on a fast connection with
+  `snapshot_download('Wan-AI/Wan2.1-VACE-1.3B-diffusers', local_dir=..., ignore_patterns=['assets/*'])`; it picks up where it stopped.
 - **Real Wan 2.1 VACE has not run yet.** Only the 10 GB transformer GGUF is on disk
   (`D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\`). Missing: `diffusers`, and the VAE + text
   encoder (`prefetch_offline_weights.py`, ~3.6 GB). Loading the UMT5 text encoder from city96's GGUF via
