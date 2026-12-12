@@ -82,7 +82,7 @@ const Tile: React.FC<{ className?: string; Icon: React.ElementType; green?: bool
 const pipeline = [
   ['Analiză scenă', '12 scene · 3 suprafețe stabile'],
   ['Brand safety', 'context sigur · fără conținut sensibil'],
-  ['Spot ales', 'pervaz de piatră · 00:03–00:14'],
+  ['Spot ales', 'pieptul bluzei · 00:00–00:15'],
   ['Compoziție', 'ocluzie · umbre · blur de mișcare'],
   ['QA', 'scor 98 · gata de publicare'],
 ];

@@ -16,6 +16,7 @@ const START: Progress = { stage: 'queued', percent: 0, message: 'Pregătesc jobu
 
 const demoResult = (): Result => ({
   demo: true,
+  combined: DEMO.combined,
   original: DEMO.original,
   customized: DEMO.customized,
   preview: DEMO.poster,
@@ -242,7 +243,7 @@ export const StudioPage: React.FC = () => {
                       <p className="mt-4 text-center text-sm text-[var(--muted)]">
                         Nu ai un video la îndemână?{' '}
                         <button type="button" className="font-semibold text-[var(--ink)] underline decoration-[var(--pink)] underline-offset-4" onClick={runDemo}>
-                          Vezi demo-ul Coca-Cola
+                          Vezi demo-ul Seamly
                         </button>
                       </p>
                     )}

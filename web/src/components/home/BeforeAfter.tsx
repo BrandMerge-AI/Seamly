@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import { animate, useInView } from 'framer-motion';
 import { ArrowRight, ChevronsLeftRight, Pause, Play, ScanSearch, ShieldCheck, MapPin, Layers } from 'lucide-react';
 import { Reveal, SectionHead } from './Reveal';
+import { FrameLockedCompare } from '../FrameLockedCompare';
 
 const steps = [
   { Icon: ScanSearch, t: 'Analiză de scenă', d: 'Un model de viziune parcurge clipul cadru cu cadru.' },
   { Icon: ShieldCheck, t: 'Brand safety', d: 'Contextul e verificat înainte de orice plasare.' },
-  { Icon: MapPin, t: 'Locul potrivit', d: 'Pervazul de piatră: stabil, vizibil, natural.' },
+  { Icon: MapPin, t: 'Locul potrivit', d: 'Pieptul bluzei: vizibil, natural, urmărit în mișcare.' },
   { Icon: Layers, t: 'Compoziție & QA', d: 'Ocluzie, lumină și blur de mișcare, apoi control automat.' },
 ];
 
@@ -15,24 +16,12 @@ const prefersReduced = () => typeof window !== 'undefined' && window.matchMedia(
 
 export const BeforeAfter: React.FC = () => {
   const frame = useRef<HTMLDivElement>(null);
-  const before = useRef<HTMLVideoElement>(null);
-  const after = useRef<HTMLVideoElement>(null);
   const dragging = useRef(false);
   const touched = useRef(false);
   const [pos, setPos] = useState(50);
   const [playing, setPlaying] = useState(() => !prefersReduced());
   const near = useInView(frame, { once: true, margin: '300px' }); // attach sources only when close
   const visible = useInView(frame, { amount: 0.3 });
-
-  // Play only while visible (and not paused by the user)
-  useEffect(() => {
-    if (!near) return;
-    for (const v of [before.current, after.current]) {
-      if (!v) continue;
-      if (visible && playing) v.play().catch(() => {});
-      else v.pause();
-    }
-  }, [near, visible, playing]);
 
   // One-time nudge so people see it's draggable
   useEffect(() => {
@@ -41,11 +30,6 @@ export const BeforeAfter: React.FC = () => {
     const c = animate(50, [50, 68, 34, 50], { duration: 2.4, ease: 'easeInOut', delay: 0.6, onUpdate: (v) => { if (!dragging.current) setPos(v); } });
     return () => c.stop();
   }, [visible]);
-
-  const sync = () => {
-    const a = after.current, b = before.current;
-    if (a && b && Math.abs(a.currentTime - b.currentTime) > 0.12) b.currentTime = a.currentTime;
-  };
 
   const fromPointer = (clientX: number) => {
     const r = frame.current!.getBoundingClientRect();
@@ -62,15 +46,13 @@ export const BeforeAfter: React.FC = () => {
     e.preventDefault();
   };
 
-  const vid = 'absolute inset-0 h-full w-full object-cover';
-
-  return (
+    return (
     <section id="magie" aria-labelledby="magie-title" className="container-x scroll-mt-28 py-24 sm:py-32">
       <div className="grid items-center gap-12 lg:grid-cols-[1fr_auto] lg:gap-20">
         <div>
           <SectionHead id="magie-title" kicker="Vezi magia" title={<>Același clip. <span className="grad-text">Un sponsor în plus.</span></>}>
-            Clipul a fost filmat fără niciun produs în cadru. Seamly a găsit pervazul de piatră și a așezat acolo o sticlă
-            de Coca-Cola, cu AI. Trage de separator ca să compari.
+            Clipul a fost filmat la hackathon fără niciun logo pe haine. Seamly a integrat, cu AI, logo-ul pe bluza
+            prezentatorului: urmează faldurile și mișcarea. Trage de separator ca să compari.
           </SectionHead>
           <ol className="grid gap-3 sm:grid-cols-2">
             {steps.map(({ Icon, t, d }, i) => (
@@ -96,25 +78,18 @@ export const BeforeAfter: React.FC = () => {
                 onPointerUp={() => { dragging.current = false; }}
                 onPointerCancel={() => { dragging.current = false; }}
               >
-                <video
-                  ref={after}
-                  className={vid}
-                  src={near ? '/demo/customized.mp4' : undefined}
-                  poster="/demo/poster.jpg"
-                  muted loop playsInline preload="metadata"
-                  aria-label="Clipul după: sticla de Coca-Cola integrată de AI pe pervazul de piatră"
-                  onTimeUpdate={sync}
-                  onSeeked={sync}
-                />
-                <video
-                  ref={before}
-                  className={vid}
-                  style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}
-                  src={near ? '/demo/original.mp4' : undefined}
-                  poster="/demo/poster.jpg"
-                  muted loop playsInline preload="metadata"
-                  aria-label="Clipul original, fără produs"
-                />
+                {near ? (
+                  <FrameLockedCompare
+                    src="/demo/compare.mp4"
+                    poster="/demo/poster.jpg"
+                    split={pos}
+                    playing={visible && playing}
+                    className="absolute inset-0"
+                    label="Comparație: stânga clipul original, dreapta după AI, cu logo-ul Seamly integrat pe bluză"
+                  />
+                ) : (
+                  <img src="/demo/poster.jpg" alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />
+                )}
 
                 <span className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/55 px-3 py-1 text-xs font-semibold backdrop-blur" style={{ opacity: pos < 12 ? 0 : 1 }}>Înainte</span>
                 <span className="pointer-events-none absolute right-3 top-3 rounded-full bg-[var(--pink)]/85 px-3 py-1 text-xs font-semibold backdrop-blur" style={{ opacity: pos > 88 ? 0 : 1 }}>După · AI</span>
@@ -147,8 +122,8 @@ export const BeforeAfter: React.FC = () => {
               </div>
             </div>
             <figcaption className="mt-4 px-2 text-center text-sm leading-relaxed text-[var(--muted)]">
-              Sticla de Coca-Cola a fost așezată de AI pe pervazul de piatră: rămâne fixă când camera se mișcă și trece
-              în spatele oamenilor care trec prin fața ei. Niciun editor implicat.
+              Logo-ul a fost integrat de AI pe bluză și se mișcă odată cu ea, cadru cu cadru. Ambele jumătăți vin din
+              același cadru video, deci sunt perfect sincronizate. Niciun editor implicat.
             </figcaption>
           </figure>
         </Reveal>

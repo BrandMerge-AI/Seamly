@@ -2,9 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Columns2, Download, Pause, Play, RotateCcw, SplitSquareHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { PLACEMENT_LABELS } from '../../lib/gateway';
+import { FrameLockedCompare } from '../FrameLockedCompare';
 
 export interface Result {
   demo: boolean;
+  /** One file: left half = original, right half = result. Frame-locked player. */
+  combined?: string;
   original: string;
   customized: string;
   preview: string;
@@ -32,11 +35,19 @@ const Compare: React.FC<{ r: Result }> = ({ r }) => {
   const [dur, setDur] = useState(0);
   const [ratio, setRatio] = useState(9 / 16);
 
-  // `after` is the master clock; `before` follows it.
+  // `after` is the master clock; `before` follows it, checked on every decoded frame (not only on timeupdate).
   const sync = () => {
     const a = after.current, b = before.current;
-    if (a && b && Math.abs(a.currentTime - b.currentTime) > 0.12) b.currentTime = a.currentTime;
+    if (a && b && Math.abs(a.currentTime - b.currentTime) > 0.034) b.currentTime = a.currentTime;
   };
+  useEffect(() => {
+    const a = after.current as (HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number; cancelVideoFrameCallback?: (h: number) => void }) | null;
+    if (!a?.requestVideoFrameCallback || r.combined) return;
+    let h = 0, alive = true;
+    const cb = () => { if (!alive) return; sync(); h = a.requestVideoFrameCallback!(cb); };
+    h = a.requestVideoFrameCallback(cb);
+    return () => { alive = false; a.cancelVideoFrameCallback?.(h); };
+  }, [r.combined]);
   const toggle = () => {
     const a = after.current, b = before.current;
     if (!a || !b) return;
@@ -57,6 +68,8 @@ const Compare: React.FC<{ r: Result }> = ({ r }) => {
   useEffect(() => {
     if (before.current) before.current.muted = true; // one audio track only
   }, []);
+
+  if (r.combined) return <CombinedCompare r={r} />;
 
   const vidCls = side ? 'relative w-full h-full object-contain bg-black rounded-2xl' : 'absolute inset-0 w-full h-full object-contain bg-black';
 
@@ -96,6 +109,8 @@ const Compare: React.FC<{ r: Result }> = ({ r }) => {
             }}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
+            onWaiting={() => before.current?.pause()}
+            onPlaying={() => { sync(); before.current?.play().catch(() => {}); }}
             onEnded={() => before.current?.pause()}
             onClick={toggle}
           />
@@ -139,6 +154,67 @@ const Compare: React.FC<{ r: Result }> = ({ r }) => {
           {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
         </button>
         <input type="range" min={0} max={dur || 0} step={0.05} value={t} onChange={(e) => seek(+e.target.value)} aria-label="Poziție în video" aria-valuetext={`${fmt(t)} din ${fmt(dur)}`} className="min-w-0 flex-1 accent-[var(--green)]" />
+        <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--muted)]">{fmt(t)} / {fmt(dur)}</span>
+        <button type="button" className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Pornește sunetul' : 'Oprește sunetul'}>
+          {muted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const CombinedCompare: React.FC<{ r: Result }> = ({ r }) => {
+  const v = useRef<HTMLVideoElement>(null);
+  const [split, setSplit] = useState(50);
+  const [side, setSide] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [t, setT] = useState(0);
+  const [dur, setDur] = useState(0);
+  const toggle = () => { const e = v.current; if (e) (e.paused ? e.play().catch(() => {}) : e.pause()); };
+  const seek = (x: number) => { if (v.current) v.current.currentTime = x; setT(x); };
+  const ratio = side ? 9 / 8 : 9 / 16;
+
+  return (
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-2 font-mono text-[.7rem] uppercase tracking-[.16em]">
+          <span className="chip">Înainte</span>
+          <span className="chip !text-[var(--ink)]" style={{ borderColor: 'var(--green)' }}>După · {r.brand}</span>
+        </div>
+        <button type="button" className="chip hover:text-[var(--ink)]" onClick={() => setSide((x) => !x)} aria-pressed={side}>
+          {side ? <SplitSquareHorizontal size={14} aria-hidden="true" /> : <Columns2 size={14} aria-hidden="true" />}
+          {side ? 'Glisor' : 'Unul lângă altul'}
+        </button>
+      </div>
+      <div className="relative mx-auto w-full select-none overflow-hidden rounded-2xl bg-black" style={{ aspectRatio: String(ratio), maxHeight: '72vh', maxWidth: `calc(72vh * ${ratio})` }}>
+        <FrameLockedCompare
+          ref={v}
+          src={r.combined!}
+          poster={r.poster}
+          split={split}
+          mode={side ? 'side' : 'split'}
+          muted={muted}
+          loop={false}
+          className="absolute inset-0"
+          label={`Comparație înainte și după, ${r.brand}`}
+          onTime={(x, d) => { setT(x); if (d) setDur(d); }}
+          onPlayState={setPlaying}
+        />
+        {!side && (
+          <>
+            <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_20px_rgba(255,255,255,.6)]" style={{ left: `${split}%` }} aria-hidden="true">
+              <span className="glass absolute left-1/2 top-1/2 grid h-10 w-10 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full text-xs font-bold">⟷</span>
+            </div>
+            <input type="range" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} aria-label="Glisor înainte / după" aria-valuetext={`${split}% înainte`} className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0" onDoubleClick={toggle} />
+          </>
+        )}
+      </div>
+      <div className="glass flex items-center gap-3 rounded-full px-3 py-2">
+        <button type="button" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--pink)] text-white" onClick={toggle} aria-label={playing ? 'Pauză' : 'Redă comparația'}>
+          {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+        </button>
+        <input type="range" min={0} max={dur || 0} step={1 / 24} value={t} onChange={(e) => seek(+e.target.value)} aria-label="Poziție în video" aria-valuetext={`${fmt(t)} din ${fmt(dur)}`} className="min-w-0 flex-1 accent-[var(--green)]" />
         <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--muted)]">{fmt(t)} / {fmt(dur)}</span>
         <button type="button" className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Pornește sunetul' : 'Oprește sunetul'}>
           {muted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}

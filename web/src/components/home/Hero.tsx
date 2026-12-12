@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform, type MotionValue } from 'framer-motion';
-import { ArrowRight, Check, CupSoda, Play } from 'lucide-react';
+import { ArrowRight, Check, Play, Shirt } from 'lucide-react';
 import { ChainMark } from '../SeamlyLogo';
 import { ease } from './Reveal';
 
@@ -114,11 +114,11 @@ export const Hero: React.FC = () => {
 
         <Float px={px} py={py} d={36} delay={1.4} bob="0s" className="left-0 top-[2%] lg:-left-[6%]">
           <div className={`${card} flex items-center gap-3 py-3 pl-3 pr-4`}>
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#e41e26]/90 text-white"><CupSoda className="h-5 w-5" /></span>
+            <span className="grid h-10 w-10 place-items-center rounded-xl text-white" style={{ background: 'var(--grad)' }}><Shirt className="h-5 w-5" aria-hidden="true" /></span>
             <div>
               <small className="block text-xs text-[var(--muted)]">Produs integrat</small>
-              <strong className="block text-[15px] leading-snug">Coca-Cola · pervaz de piatră</strong>
-              <small className="block text-xs text-[var(--green)]">Ocluzie ✓ · Lumină ✓</small>
+              <strong className="block text-[15px] leading-snug">Logo Seamly · bluza prezentatorului</strong>
+              <small className="block text-xs text-[var(--green)]">Urmărire ✓ · Lumină ✓</small>
             </div>
           </div>
         </Float>
