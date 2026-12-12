@@ -3,6 +3,7 @@
 Run from repo root:  python video-engine/test_e2e.py   (outputs land in .e2e_out/)
 Starts the mock AI server on :8001 itself if it isn't already running.
 """
+import asyncio
 import subprocess
 import sys
 import time
@@ -13,11 +14,12 @@ sys.path.insert(0, str(ROOT))
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
-import requests  # noqa: E402
+import httpx  # noqa: E402
 
 from shared.schemas import BBox  # noqa: E402
 from slicer import FFMPEG, extract_slice, frame_range, probe, read_frames, run, splice  # noqa: E402
-from tier2_composite import AI_SERVER, plan_crop, run_tier2  # noqa: E402
+from ai_client import AI_SERVER  # noqa: E402
+from tier2_composite import plan_crop, run_tier2  # noqa: E402
 
 START, END = 2.0, 7.0
 PROXY = (1280, 720)
@@ -38,27 +40,25 @@ def frame_at(path, info, idx):
 
 def ensure_server():
     try:
-        requests.get(f"{AI_SERVER}/health", timeout=1)
+        httpx.get(f"{AI_SERVER}/health", timeout=1)
         return None
-    except requests.ConnectionError:
+    except httpx.TransportError:
         pass
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "mock_ai_server.main:app", "--port", "8001"],
                             cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(50):
         try:
-            requests.get(f"{AI_SERVER}/health", timeout=1)
+            httpx.get(f"{AI_SERVER}/health", timeout=1)
             return proc
-        except requests.ConnectionError:
+        except httpx.TransportError:
             time.sleep(0.2)
     proc.kill()
     raise RuntimeError("mock server did not start")
 
 
-def main():
-    tmp = ROOT / ".e2e_out"
-    tmp.mkdir(exist_ok=True)
+def make_test_media(tmp: Path) -> tuple[str, str]:
+    """10s 4K30 h264 test pattern with audio + an RGBA 'BRAND' logo PNG."""
     src, product = str(tmp / "src_4k.mp4"), str(tmp / "product.png")
-
     print("generating 10s 4K30 source with audio...")
     run([FFMPEG, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=30:duration=10",
          "-f", "lavfi", "-i", "sine=frequency=440:duration=10", "-c:v", "libx264", "-preset", "ultrafast",
@@ -68,13 +68,19 @@ def main():
     cv2.circle(png, (128, 128), 120, (0, 0, 255, 255), -1)
     cv2.putText(png, "BRAND", (40, 145), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255, 255, 255, 255), 4)
     cv2.imwrite(product, png)
+    return src, product
 
+
+def main():
+    tmp = ROOT / ".e2e_out"
+    tmp.mkdir(exist_ok=True)
+    src, product = make_test_media(tmp)
     server = ensure_server()
     try:
         t0 = time.time()
         slice_mp4 = extract_slice(src, START, END, str(tmp / "slice.mp4"))
-        edited = run_tier2(slice_mp4, BOX, PROXY, "place the soda can on the table", product,
-                           str(tmp / "slice_edited.mp4"), str(tmp / "work"))
+        edited = asyncio.run(run_tier2(slice_mp4, BOX, PROXY, "place the soda can on the table", product,
+                                       str(tmp / "slice_edited.mp4"), str(tmp / "work")))
         out = splice(src, edited, START, END, str(tmp / "final.mp4"))
         print(f"pipeline: {time.time() - t0:.1f}s")
     finally:

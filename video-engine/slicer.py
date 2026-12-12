@@ -8,6 +8,7 @@ import os
 import subprocess
 from contextlib import contextmanager
 from fractions import Fraction
+from functools import cache
 
 import numpy as np
 
@@ -17,8 +18,11 @@ FFPROBE = os.environ.get("FFPROBE", "ffprobe")
 # ffprobe colour_space -> name accepted by the scale filter's *_color_matrix
 _MATRIX = {"bt709": "bt709", "bt2020nc": "bt2020", "bt2020c": "bt2020", "bt470bg": "bt470",
            "smpte170m": "smpte170m", "smpte240m": "smpte240m", "fcc": "fcc"}
-_ENCODER = {"h264": ["-c:v", "libx264", "-preset", "fast", "-crf", "16"],
-            "hevc": ["-c:v", "libx265", "-preset", "fast", "-crf", "18", "-tag:v", "hvc1"]}
+_CPU = {"h264": ["-c:v", "libx264", "-preset", "fast", "-crf", "16"],
+        "hevc": ["-c:v", "libx265", "-preset", "fast", "-crf", "18", "-tag:v", "hvc1"]}
+_GPU = {"h264": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"],
+        "hevc": ["-c:v", "hevc_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-tag:v", "hvc1"]}
+_NVENC_PIX = {"h264": {"yuv420p", "nv12", "yuv444p"}, "hevc": {"yuv420p", "nv12", "yuv444p", "p010le"}}
 
 
 def run(args: list[str]) -> str:
@@ -49,9 +53,27 @@ def _matrix(info: dict) -> tuple[str, str]:
     return m, "pc" if info["color_range"] == "pc" else "tv"
 
 
+@cache
+def nvenc_available(encoder: str) -> bool:
+    """One tiny test encode per process; False on machines without an NVIDIA GPU/driver."""
+    if os.environ.get("SEAMLY_NVENC", "1") == "0":
+        return False
+    try:
+        run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=s=256x256:d=0.1", "-c:v", encoder, "-f", "null", "-"])
+        return True
+    except RuntimeError:
+        return False
+
+
 def encode_args(info: dict) -> list[str]:
-    """ffmpeg output args reproducing the source's codec, pixel format and colour tags."""
-    args = _ENCODER.get(info["codec"], _ENCODER["h264"]) + ["-pix_fmt", info["pix_fmt"]]
+    """ffmpeg output args reproducing the source's codec, pixel format and colour tags.
+
+    Uses NVENC when the GPU can encode that codec/pixel format, else libx264/libx265.
+    """
+    codec = info["codec"] if info["codec"] in _CPU else "h264"
+    pix = "p010le" if (codec, info["pix_fmt"]) == ("hevc", "yuv420p10le") else info["pix_fmt"]  # NVENC's 10-bit layout
+    gpu = pix in _NVENC_PIX[codec] and nvenc_available(_GPU[codec][1])
+    args = (_GPU[codec] if gpu else _CPU[codec]) + ["-pix_fmt", pix if gpu else info["pix_fmt"]]
     for flag, key in (("-colorspace", "color_space"), ("-color_primaries", "color_primaries"),
                       ("-color_trc", "color_transfer"), ("-color_range", "color_range")):
         if info[key] and info[key] != "unknown":

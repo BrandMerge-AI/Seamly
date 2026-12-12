@@ -1,0 +1,128 @@
+"""Smoke test over real HTTP: create project -> upload 4K -> analyze -> chat -> tier2 + tier1 edits
+-> poll -> ready -> Range request -> approve. Uses the mock AI server.
+
+Run from repo root:  python app/smoke_test.py
+Starts the mock AI server (:8001) and the API (:8000) if they aren't already running.
+Writes to the real seamly.db / storage/ (dev data).
+"""
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "video-engine")]
+
+import httpx  # noqa: E402
+
+from slicer import probe  # noqa: E402
+from test_e2e import ensure_server, frame_at, make_test_media, psnr  # noqa: E402
+
+API = "http://localhost:8000"
+
+
+def ensure_api():
+    try:
+        httpx.get(f"{API}/openapi.json", timeout=1)
+        return None
+    except httpx.TransportError:
+        pass
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8000"], cwd=ROOT)
+    for _ in range(100):
+        try:
+            httpx.get(f"{API}/openapi.json", timeout=1)
+            return proc
+        except httpx.TransportError:
+            time.sleep(0.2)
+    proc.kill()
+    raise RuntimeError("API did not start")
+
+
+def poll(c: httpx.Client, job_id: int, timeout=600) -> dict:
+    seen, t0 = [], time.time()
+    while time.time() - t0 < timeout:
+        job = c.get(f"/jobs/{job_id}").raise_for_status().json()
+        if not seen or seen[-1] != job["status"]:
+            seen.append(job["status"])
+        if job["status"] in ("ready", "failed"):
+            print(f"  job {job_id}: {' -> '.join(seen)} ({time.time() - t0:.1f}s)")
+            assert job["status"] == "ready", job["error"]
+            return job
+        time.sleep(0.5)
+    raise TimeoutError(f"job {job_id} stuck in {seen[-1]}")
+
+
+def main():
+    tmp = ROOT / ".e2e_out"
+    tmp.mkdir(exist_ok=True)
+    src, png = make_test_media(tmp)
+    procs = [p for p in (ensure_server(), ensure_api()) if p]
+    try:
+        with httpx.Client(base_url=API, timeout=60) as c:
+            pid = c.post("/projects", json={"title": "Smoke test", "brand_guidelines": "No alcohol."}).raise_for_status().json()["id"]
+
+            print("upload -> proxy -> analyze")
+            with open(src, "rb") as f:
+                job = c.post(f"/projects/{pid}/upload", files={"video": ("clip.mp4", f, "video/mp4")}).raise_for_status().json()
+            poll(c, job["id"])
+            v1 = c.get(f"/projects/{pid}").json()["versions"][0]
+            assert v1["proxy_url"] and v1["analysis"]["segments"], v1
+
+            c.post(f"/projects/{pid}/messages", json={"sender_role": "brand", "content": "Can we put our can on the table at 0:02?",
+                                                      "timestamp_ref": 2.0}).raise_for_status()
+
+            print("validation")
+            with open(png, "rb") as f:
+                r = c.post(f"/projects/{pid}/edits", files={"product": f},
+                           data={"start_sec": 1, "end_sec": 7, "prompt": "x", "tier": "tier2_inpaint"})
+            assert r.status_code == 422 and "5.06" in r.text, r.text
+            r = c.post(f"/projects/{pid}/edits", files={"product": ("p.png", b"not an image")},
+                       data={"start_sec": 1, "end_sec": 3, "prompt": "x", "tier": "tier2_inpaint"})
+            assert r.status_code == 422, r.text
+
+            print("tier2 edit (bbox from analysis)")
+            with open(png, "rb") as f:
+                job = c.post(f"/projects/{pid}/edits", files={"product": f},
+                             data={"start_sec": 2, "end_sec": 7, "prompt": "soda can on the table",
+                                   "tier": "tier2_inpaint"}).raise_for_status().json()
+            v2_id = poll(c, job["id"])["output_version_id"]
+
+            print("tier1 edit (explicit bbox, 8s span)")
+            with open(png, "rb") as f:
+                job = c.post(f"/projects/{pid}/edits", files={"product": f},
+                             data={"start_sec": 1, "end_sec": 9, "prompt": "logo on wall", "tier": "tier1_planar",
+                                   "bbox_x": 100, "bbox_y": 400, "bbox_w": 200, "bbox_h": 150}).raise_for_status().json()
+            v3_id = poll(c, job["id"])["output_version_id"]
+
+            d = c.get(f"/projects/{pid}").json()
+            vs = {v["id"]: v for v in d["versions"]}
+            assert [v["version_num"] for v in d["versions"]] == [1, 2, 3] and v2_id in vs and v3_id in vs
+            assert not d["active_jobs"], d["active_jobs"]
+
+            r = c.get(vs[v3_id]["file_url"], headers={"Range": "bytes=0-99"})
+            assert r.status_code == 206 and len(r.content) == 100, (r.status_code, len(r.content))
+
+            a, b = probe(src), probe(str(ROOT / vs[v3_id]["file_url"].lstrip("/")))
+            for k in ("width", "height", "fps", "nb_frames", "codec", "pix_fmt", "audio_codec"):
+                assert a[k] == b[k], f"{k}: {a[k]} != {b[k]}"
+            out = str(ROOT / vs[v3_id]["file_url"].lstrip("/"))
+            fa, fb = frame_at(src, a, 240), frame_at(out, b, 240)  # t=8s: only the tier1 edit covers it
+            logo, rest = psnr(fa[1200:1650, 300:900], fb[1200:1650, 300:900]), psnr(fa[:1000], fb[:1000])
+            print(f"  t=8s PSNR  tier1 box: {logo:.1f}dB  rest: {rest:.1f}dB")
+            assert logo < 20 and rest > 38, "tier1 logo missing or frame damaged"
+
+            v = c.post(f"/versions/{v3_id}/approve", json={"sender_role": "brand"}).raise_for_status().json()
+            assert v["is_approved"]
+            d = c.get(f"/projects/{pid}").json()
+            assert [x["is_approved"] for x in d["versions"]] == [False, False, True]
+            print(f"chat log ({len(d['messages'])} messages):")
+            for m in d["messages"]:
+                print(f"  [{m['sender_role']}] {m['content']}")
+            print(f"OK - project {pid}: {API}/projects/{pid}   final: {API}{vs[v3_id]['file_url']}")
+    finally:
+        for p in procs:
+            p.kill()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,16 +1,14 @@
 """Tier 2: localized crop -> VACE inpaint -> feathered composite back onto untouched 4K frames."""
-import base64
-import os
+import asyncio
 from pathlib import Path
 
 import cv2
 import numpy as np
-import requests
 
-from shared.schemas import VACE_FPS, VACE_FRAMES, VACE_H, VACE_W, BBox, InpaintResponse
+from ai_client import inpaint
+from shared.schemas import VACE_FPS, VACE_FRAMES, VACE_H, VACE_W, BBox
 from slicer import FFMPEG, frame_writer, probe, read_frames, run
 
-AI_SERVER = os.environ.get("AI_SERVER_URL", "http://localhost:8001")
 FEATHER_PX = 12
 _LOSSLESSISH = ["-c:v", "libx264", "-preset", "fast", "-crf", "10", "-pix_fmt", "yuv420p"]
 
@@ -51,15 +49,15 @@ def interpolate_fps(src: str, out: str, size: tuple[int, int], fps, n_frames: in
          "tpad=stop_mode=clone:stop=-1", "-frames:v", str(n_frames), *_LOSSLESSISH, *color, out])
 
 
-def run_tier2(slice_path: str, bbox: BBox, proxy_wh: tuple[int, int], prompt: str,
-              product_png: str, out: str, workdir: str) -> str:
+async def run_tier2(slice_path: str, bbox: BBox, proxy_wh: tuple[int, int], prompt: str,
+                    product_png: str, out: str, workdir: str) -> str:
     """slice_path: native-res slice (from slicer.extract_slice). bbox: in proxy coords.
 
     shortcut: the bbox/mask is static for the whole slice; feed per-frame boxes from
     Grounded-SAM 2 tracking once that exists.
     """
     wd = Path(workdir); wd.mkdir(parents=True, exist_ok=True)
-    info = probe(slice_path)
+    info = await asyncio.to_thread(probe, slice_path)
     n = info["nb_frames"]
     if n / info["fps"] > VACE_FRAMES / VACE_FPS:
         raise ValueError(f"slice is {n / info['fps']:.2f}s; VACE takes at most {VACE_FRAMES / VACE_FPS:.2f}s")
@@ -67,8 +65,19 @@ def run_tier2(slice_path: str, bbox: BBox, proxy_wh: tuple[int, int], prompt: st
     color = [a for k, f in (("color_space", "-colorspace"), ("color_range", "-color_range"))
              if info[k] and info[k] != "unknown" for a in (f, info[k])]
 
+    crop_mp4, mask_mp4 = str(wd / "vace_in.mp4"), str(wd / "vace_mask.mp4")
+    await asyncio.to_thread(_make_vace_inputs, slice_path, wd, (bx, by, bw, bh), (cx, cy, cw, ch),
+                            color, crop_mp4, mask_mp4)
+    patch_vace = wd / "vace_out.mp4"  # 3. inpaint (network wait, no thread needed)
+    patch_vace.write_bytes(await inpaint(crop_mp4, mask_mp4, product_png, prompt))
+    await asyncio.to_thread(_composite, slice_path, info, str(patch_vace), wd, (bx, by, bw, bh),
+                            (cx, cy, cw, ch), color, out)
+    return out
+
+
+def _make_vace_inputs(slice_path, wd, bbox, crop, color, crop_mp4, mask_mp4):
+    (bx, by, bw, bh), (cx, cy, cw, ch) = bbox, crop
     # 1. crop -> 832x480 @16fps, exactly 81 frames (last frame cloned if the slice is short)
-    crop_mp4 = str(wd / "vace_in.mp4")
     run([FFMPEG, "-y", "-v", "error", "-i", slice_path, "-vf",
          f"crop={cw}:{ch}:{cx}:{cy},scale={VACE_W}:{VACE_H}:flags=lanczos,fps={VACE_FPS},"
          "tpad=stop_mode=clone:stop=-1", "-frames:v", str(VACE_FRAMES), *_LOSSLESSISH, *color, crop_mp4])
@@ -77,26 +86,17 @@ def run_tier2(slice_path: str, bbox: BBox, proxy_wh: tuple[int, int], prompt: st
     k = VACE_W / cw
     mask = np.zeros((VACE_H, VACE_W), np.uint8)
     mask[round((by - cy) * k):round((by - cy + bh) * k), round((bx - cx) * k):round((bx - cx + bw) * k)] = 255
-    mask_png, mask_mp4 = str(wd / "mask.png"), str(wd / "vace_mask.mp4")
+    mask_png = str(wd / "mask.png")
     cv2.imwrite(mask_png, mask)
     run([FFMPEG, "-y", "-v", "error", "-framerate", str(VACE_FPS), "-loop", "1", "-i", mask_png,
          "-frames:v", str(VACE_FRAMES), *_LOSSLESSISH, mask_mp4])
 
-    # 3. inpaint
-    with open(crop_mp4, "rb") as v, open(mask_mp4, "rb") as m, open(product_png, "rb") as p:
-        r = requests.post(f"{AI_SERVER}/inpaint", data={"prompt": prompt}, timeout=600,
-                          files={"video": v, "mask": m, "product": p})
-    if not r.ok:
-        raise RuntimeError(f"/inpaint {r.status_code}: {r.text[:500]}")
-    resp = InpaintResponse.model_validate(r.json())
-    if (resp.width, resp.height, resp.fps, resp.num_frames) != (VACE_W, VACE_H, VACE_FPS, VACE_FRAMES):
-        raise RuntimeError(f"/inpaint returned wrong format: {resp.width}x{resp.height}@{resp.fps} x{resp.num_frames}")
-    patch_vace = wd / "vace_out.mp4"
-    patch_vace.write_bytes(base64.b64decode(resp.video_b64))
 
+def _composite(slice_path, info, patch_vace, wd, bbox, crop, color, out):
+    (bx, by, bw, bh), (cx, cy, cw, ch), n = bbox, crop, info["nb_frames"]
     # 4. back to native crop size + FPS (+grain)
     patch_native = str(wd / "patch_native.mp4")
-    interpolate_fps(str(patch_vace), patch_native, (cw, ch), info["fps"], n, color)
+    interpolate_fps(patch_vace, patch_native, (cw, ch), info["fps"], n, color)
 
     # 5. feathered composite onto untouched native frames
     alpha = np.zeros((ch, cw), np.float32)
@@ -112,4 +112,3 @@ def run_tier2(slice_path: str, bbox: BBox, proxy_wh: tuple[int, int], prompt: st
             written += 1
     if written != n:
         raise RuntimeError(f"composited {written} frames, expected {n}")
-    return out

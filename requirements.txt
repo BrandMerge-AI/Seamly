@@ -4,4 +4,6 @@ python-multipart
 pydantic>=2
 opencv-python
 numpy
-requests
+httpx
+sqlmodel
+python-dotenv
