@@ -105,3 +105,8 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
 - Site examples (discover campaigns, home campaign rail, profile history, login proof) use Beach, Please!'s real
   sponsors from beach-please.ro/partners: Coca-Cola, Lidl, eMAG, OPPO, Essence, Takis, Fashion Days, Orange, Old Spice.
   Alcohol sponsors (Ursus, Jägermeister) left out on purpose: creator content, brand safety.
+
+### Presentation video (2026-12-12, night)
+- `presentation/`: Remotion project, ~86 s 1080p pitch video in the site's style (10 scenes incl. the team's SCOP
+  goals and the Beach, Please! sponsor campaigns). Screenshots come from `scripts/capture.mjs` against the running
+  site; the before/after uses `compare.mp4` halves (frame-locked). No soundtrack yet. See `presentation/README.md`.
