@@ -25,6 +25,10 @@ Gateway (:8000) → heavy node (:8001) → LM Studio, on one laptop over localho
 | SSE never closed (client hung) | Close the connection after the final event |
 | 600 s timeout on Wan calls | Connect timeout only |
 | Chunk size 30 s | Default 15 s (`chunk_size_sec`) |
+| Wan regenerated the whole frame | Crop mode: generate only around the mask, paste back through the mask (~4× faster) |
+| Wan re-tinted the desk instead of adding the can | Hard mask + gray fill; mask box fitted to the sponsor image's shape |
+| Sponsor PNG transparency became black in the Wan reference image | Composited on white (diffusers' reference canvas) |
+| Short last window padded with copies; non-4k+1 windows cut instead of padded | Even full-length windows; pad up to 4k+1 |
 
 ## Known limits
 
@@ -33,17 +37,27 @@ Gateway (:8000) → heavy node (:8001) → LM Studio, on one laptop over localho
   Grounded-SAM2 installed on the gateway, the mask comes from that text and excludes the person; the
   preview compositor just fills the box.
 - **QA fails preview renders** — correctly: it compares a flat 2D paste against a photorealistic Wan prompt.
-- **Wan 2.1 VACE 1.3B (2026-12-12):** project venv `.venv` (torch 2.11 cu128, diffusers 0.43) is set up and
-  `vace_runner` can load a diffusers folder (`--vace-driver diffusers --wan-model-path "D:\LLM AI Models\Wan-AI\Wan2.1-VACE-1.3B-diffusers"`),
-  using the folder's own text encoder. The 19 GB download (11.4 GB text encoder, 7.2 GB fp32 transformer, 0.5 GB VAE)
-  was paused at ~150 MB: the laptop was on a phone hotspot at 0.02–0.46 MB/s. Resume on a fast connection with
-  `snapshot_download('Wan-AI/Wan2.1-VACE-1.3B-diffusers', local_dir=..., ignore_patterns=['assets/*'])`; it picks up where it stopped.
-- **Real Wan 2.1 VACE has not run yet.** Only the 10 GB transformer GGUF is on disk
-  (`D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\`) for 14B. Missing for 14B: the VAE + text
-  encoder (`prefetch_offline_weights.py`, ~3.6 GB). Loading the UMT5 text encoder from city96's GGUF via
-  `transformers` is untested.
-- **14B speed (estimate, not measured):** a 14B model at 832×480 on a laptop RTX 3080 is likely tens of
-  minutes per 3 s window, i.e. hours per 15 s chunk. `Wan2.1-VACE-1.3B` is ~10× less compute.
+- **Wan 2.1 VACE 1.3B runs** (weights in `D:\LLM AI Models\Wan-AI\Wan2.1-VACE-1.3B-diffusers`, project `.venv`:
+  torch 2.11 cu128, diffusers 0.43). Measured on the laptop RTX 3080 16 GB, 16 steps:
+  - full frame 832×480: ~38 s per step → ~10 min per 5 s window → **~70 min for 30 s of video**;
+  - **crop mode** (default now): only a box around the mask is generated (512×256 for the desk can),
+    ~9 s per step → **10 s of video in 6 min 13 s** incl. model load. Outside the mask the frame keeps its original pixels.
+- **What VACE needs to add an object:** a hard 0/1 mask with the masked pixels painted neutral gray. Given the
+  original desk pixels it only re-tinted the desk (first test). The mask must also have the object's shape: a wide
+  desk box turned the can into a wide grille. `vlm_director.fit_box_to_object` shrinks surface-object boxes to the
+  sponsor image's proportions, bottom-centred.
+- **Window length matters:** every 17–57-frame window drifted in colour/material within seconds; 81-frame
+  windows stayed stable. `vace_runner` now spreads full 81-frame windows evenly over the chunk (10 s = 3 windows,
+  ~40 frames of overlap; 3 min 45 s at 256×256). Colour then holds for 10 s, but **the label still melts** in later
+  windows — 1.3B cannot keep a logo. User verdict on the cartoon test: quality bad.
+- **Real brands → tracked composite, not generation** (`raul_gateway_8gb/object_compositor.py`, OpenCV): the
+  sponsor's own product image stands on a tracked surface point (LK optical flow + RANSAC similarity: move, scale,
+  roll; people are rejected as outliers), with contact shadow, exposure following the surface, sun tint, softness
+  and grain. ~13 fps on the laptop CPU. Tested on the user's real clip (`VID-20261207-WA0026.mp4`, 576×1024, 30 fps,
+  18 cuts): holds in the 4.0–6.6 s shot; fails in the 0–4 s shot (whip-pan at the start, then locks onto the person).
+  Not wired into the gateway routing yet; nothing occludes the product (no person mask).
+- **14B GGUF never ran.** Only its 10 GB transformer is on disk (`D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\`);
+  VAE + text encoder missing (`prefetch_offline_weights.py`). Expect several times slower than 1.3B.
 - Gateway accepts any local `video_path` from the UI and serves it back. Fine on a private LAN, not on the internet.
 
 ## Ideas discussed

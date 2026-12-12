@@ -7,3 +7,4 @@ requests>=2.31.0
 # torch>=2.4.0
 # sam-2 @ git+https://github.com/facebookresearch/sam2.git
 # cotracker @ git+https://github.com/facebookresearch/co-tracker.git
+opencv-python-headless>=4.8   # object_compositor.py: tracked product placement

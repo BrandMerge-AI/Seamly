@@ -103,6 +103,30 @@ FINAL_QA_SCHEMA: Dict[str, Any] = {
 }
 
 
+def fit_box_to_object(bbox: List[float], obj_w_over_h: float, frame_w: int, frame_h: int) -> List[float]:
+    """Largest box with the object's proportions inside `bbox`, bottom-centred so it rests on the surface.
+    VACE fills the whole mask shape: a wide desk box turned a can into a wide grille."""
+    x1, y1, x2, y2 = bbox
+    h = y2 - y1
+    w = h * obj_w_over_h * frame_h / frame_w  # normalized units differ per axis
+    if w > x2 - x1:
+        w = x2 - x1
+        h = w * frame_w / (obj_w_over_h * frame_h)
+    cx = (x1 + x2) / 2
+    return [round(cx - w / 2, 4), round(y2 - h, 4), round(cx + w / 2, 4), round(y2, 4)]
+
+
+def object_aspect(image_path: str) -> Optional[float]:
+    """Width/height of the visible pixels (alpha bounding box) of a sponsor image."""
+    try:
+        from PIL import Image
+        im = Image.open(image_path)
+        box = (im.split()[3] if im.mode == "RGBA" else im.convert("L")).getbbox()
+        return (box[2] - box[0]) / (box[3] - box[1]) if box else None
+    except Exception:
+        return None
+
+
 def build_5s_subwindows(chunk_start: float, chunk_end: float, vace_fps: int = 16) -> List[SubWindow5s]:
     """
     Break a 30s macro-chunk into chained ~5.0s (81 frames @ 16fps) Wan 2.1 VACE 1.3B
@@ -304,6 +328,13 @@ class VLMDirector:
                 )
             )
 
+        mask_bbox = sanitize_bbox(res.get("mask_bbox_norm"))
+        aspect = object_aspect(sponsor.reference_image_path) if sponsor.reference_image_path else None
+        if aspect and str(res.get("placement_category") or sponsor.placement_mode) == "surface_object":
+            mask_bbox = fit_box_to_object(
+                mask_bbox, aspect, int(video_summary.get("width", 1280)), int(video_summary.get("height", 720))
+            )
+
         compliance = ComplianceReport(
             approved=bool(res.get("compliance_approved", True)),
             brand_safety_score=max(0, min(100, int(res.get("brand_safety_score") or 0))),
@@ -324,7 +355,7 @@ class VLMDirector:
             adspot_end_sec=round(g_end, 3),
             total_duration_sec=round(g_end - g_start, 3),
             grounded_sam2_prompt=str(res.get("grounded_sam2_prompt") or sponsor.grounding_target_hint),
-            mask_bbox_norm=sanitize_bbox(res.get("mask_bbox_norm")),
+            mask_bbox_norm=mask_bbox,
             vace_inpaint_prompt=str(res.get("vace_inpaint_prompt") or sponsor.default_prompt),
             vace_negative_prompt=str(
                 res.get("vace_negative_prompt") or "blurry, warped text, floating object, flickering"

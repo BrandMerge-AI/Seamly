@@ -21,6 +21,7 @@ JPEG and 480p chunks cross the network.
 | Video mask for the placement region | gateway | `raul_gateway_8gb/masking_sam2.py` |
 | Flat logo tracking (no generation) | gateway | `raul_gateway_8gb/tracking_cotracker.py` |
 | Wan 2.1 VACE inpainting, chained windows | heavy node | `radu_heavy_node_16gb_vram/vace_runner.py` |
+| Tracked product composite (exact logo; real brands on real footage) — not routed yet | gateway | `raul_gateway_8gb/object_compositor.py` |
 | Upscale only the masked region back onto native frames, splice original audio | gateway | `raul_gateway_8gb/upscale_compositor.py` |
 | Final QA on a rendered frame | heavy node, LM Studio VLM | `radu_heavy_node_16gb_vram/vlm_director.py` |
 
@@ -33,6 +34,9 @@ Long ad-spots are cut into 15 s chunks (`chunk_size_sec`, was 30 s); each chunk 
   loads it fully on the GPU with a 16k context (`vram_guard.load_lm_studio_model_on_gpu`); LM Studio's
   default JIT load used a 131k context, spilled to the CPU and took over 4 minutes per call.
 - Before Wan runs, all LM Studio models are unloaded (`vram_guard.ensure_vram_for_wan21`).
+- Wan generates only a crop around the mask (`vace_runner.mask_crop_box`: mask bounds + 50 % margin, ≥ 256 px,
+  multiples of 16) and the result is pasted back through the mask, so pixels outside it are the original ones.
+  Masked pixels go in as neutral gray with a hard mask — that is how VACE knows to add new content there.
 - Wan driver is chosen by `--vace-driver`: `preview` (2D composite, no AI generation — for UI work and
   demos), `diffusers` (real Wan 2.1 VACE), `comfyui`, or `auto`.
 

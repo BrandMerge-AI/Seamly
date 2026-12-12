@@ -65,6 +65,30 @@ def auto_discover_wan_weights(explicit_path: str = "") -> Optional[Path]:
     return None
 
 
+def mask_crop_box(
+    masks: List[Image.Image], w: int, h: int, margin: float = 0.5, min_side: int = 256
+) -> Tuple[int, int, int, int]:
+    """Box around every masked pixel in the clip, grown by `margin` x its size on each side so Wan
+    still sees the surrounding surface and light; sides are multiples of 16 (VAE x patch) and stay
+    inside the frame. Attention cost grows with the square of the pixel count, so this is the big speed-up."""
+    union = np.zeros((h, w), dtype=bool)
+    for m in masks:
+        union |= np.asarray(m.convert("L")) > 127
+    ys, xs = np.nonzero(union)
+    if xs.size == 0:
+        return 0, 0, w, h
+
+    def span(lo: int, hi: int, size: int) -> Tuple[int, int]:
+        side = int(np.ceil((hi - lo) * (1 + 2 * margin) / 16)) * 16
+        side = min(size // 16 * 16, max(min_side, side))
+        start = max(0, min(size - side, int(round((lo + hi - side) / 2))))
+        return start, start + side
+
+    x0, x1 = span(int(xs.min()), int(xs.max()) + 1, w)
+    y0, y1 = span(int(ys.min()), int(ys.max()) + 1, h)
+    return x0, y0, x1, y1
+
+
 class Wan21VACERunner:
     def __init__(
         self,
@@ -277,17 +301,33 @@ class Wan21VACERunner:
         masks = self._read_mask_frames_l(mask_video_or_png_path, len(frames), target_w, target_h)
 
         if active_driver in ("diffusers_gguf", "diffusers"):
-            edited_frames = self._run_diffusers_chained(
-                frames=frames,
-                masks=masks,
+            box = mask_crop_box(masks, target_w, target_h)
+            print(f"  [Wan 2.1 VACE] Generating only crop {box} ({box[2] - box[0]}x{box[3] - box[1]} of {target_w}x{target_h})")
+            anchor = prev_chunk_last_frame_path
+            if anchor and anchor.exists():
+                anchor = out_video_path.parent / "prev_anchor_crop.png"
+                Image.open(prev_chunk_last_frame_path).convert("RGB").resize((target_w, target_h)).crop(box).save(anchor)
+            # VACE adds new content only where the mask is hard 1 and the pixels are neutral gray;
+            # given the original desk pixels it just re-tints them (seen in the first 1.3B test).
+            hard = [m.crop(box).point(lambda v: 255 if v > 127 else 0) for m in masks]
+            gray = Image.new("RGB", hard[0].size, (128, 128, 128))
+            generated = self._run_diffusers_chained(
+                frames=[Image.composite(gray, f.crop(box), hm) for f, hm in zip(frames, hard)],
+                masks=hard,
                 brand_ref_png_path=brand_ref_png_path,
                 vace_prompt=vace_prompt,
                 negative_prompt=negative_prompt,
-                prev_anchor_path=prev_chunk_last_frame_path,
-                target_w=target_w,
-                target_h=target_h,
+                prev_anchor_path=anchor,
+                target_w=box[2] - box[0],
+                target_h=box[3] - box[1],
                 steps=num_inference_steps,
             )
+            # Paste through the mask: outside it the frame stays the original pixels, not a VAE round-trip.
+            edited_frames = []
+            for frame, gen, mask in zip(frames, generated, masks):
+                frame = frame.copy()
+                frame.paste(gen, box[:2], mask.crop(box))
+                edited_frames.append(frame)
         else:
             edited_frames = self._run_realistic_preview_compositor(
                 frames=frames,
@@ -340,32 +380,37 @@ class Wan21VACERunner:
             text_kw = {"prompt": vace_prompt, "negative_prompt": negative_prompt}
         ref_imgs: List[Image.Image] = []
         if brand_ref_png_path and brand_ref_png_path.exists():
-            ref_imgs.append(Image.open(brand_ref_png_path).convert("RGB"))
+            ref = Image.open(brand_ref_png_path).convert("RGBA")
+            # On white, like diffusers' reference canvas: convert("RGB") turned transparent pixels black.
+            ref_imgs.append(Image.alpha_composite(Image.new("RGBA", ref.size, "white"), ref).convert("RGB"))
 
         # 49 frames (~3.06s @ 16fps) keeps 14B Q4_K_S safely under 14 GB VRAM on RTX 3080 16GB;
         # 81 frames (~5.06s @ 16fps) is used for 1.3B models.
         win_len = 49 if self._is_14b else 81
         overlap = 4
-        step_len = win_len - overlap
         total_f = len(frames)
+        # Full-length windows spread evenly (overlap >= 4): every 17-57-frame window we tried drifted in colour
+        # within a few seconds, every 81-frame one stayed stable.
+        n_win = max(1, -(-(total_f - overlap) // (win_len - overlap)))
+        starts = [round(i * (total_f - win_len) / (n_win - 1)) for i in range(n_win)] if n_win > 1 else [0]
 
         out_frames: List[Image.Image] = list(frames)
-        cursor = 0
-        win_idx = 0
+        prev_end = 0
 
-        while cursor < total_f:
+        for win_idx, cursor in enumerate(starts):
+            ctx = prev_end - cursor  # already-generated frames at the window start, kept as context
             end = min(total_f, cursor + win_len)
             sub_f = [im.copy() for im in out_frames[cursor:end]]
             sub_m = [mk.copy() for mk in masks[cursor:end]]
 
             orig_len = len(sub_f)
-            valid_len = max(17, ((orig_len - 1) // 4) * 4 + 1)
+            valid_len = max(17, (orig_len + 2) // 4 * 4 + 1)  # Wan needs 4k+1 frames: pad up, never cut
             while len(sub_f) < valid_len:
                 sub_f.append(sub_f[-1].copy())
                 sub_m.append(sub_m[-1].copy())
 
             if win_idx > 0:
-                for k in range(min(overlap, len(sub_m))):
+                for k in range(min(ctx, len(sub_m))):
                     sub_m[k] = Image.new("L", (target_w, target_h), 0)
             elif prev_anchor_path and prev_anchor_path.exists():
                 sub_f[0] = Image.open(prev_anchor_path).convert("RGB").resize((target_w, target_h))
@@ -386,6 +431,7 @@ class Wan21VACERunner:
                     num_frames=len(sub_f),
                     num_inference_steps=steps,
                     guidance_scale=5.0,
+                    generator=torch.Generator().manual_seed(0),  # same noise every window keeps the object's look
                 ).frames[0]
 
             gen_pil = [
@@ -395,17 +441,14 @@ class Wan21VACERunner:
 
             for local_i, pil_im in enumerate(gen_pil):
                 g_idx = cursor + local_i
-                if win_idx > 0 and local_i < overlap:
-                    alpha = (local_i + 1) / float(overlap + 1)
+                if local_i < ctx:
+                    alpha = (local_i + 1) / float(ctx + 1)
                     out_frames[g_idx] = Image.blend(out_frames[g_idx], pil_im, alpha)
                 else:
                     out_frames[g_idx] = pil_im
 
             torch.cuda.empty_cache()
-            if end >= total_f:
-                break
-            cursor += step_len
-            win_idx += 1
+            prev_end = end
 
         del text_kw
         torch.cuda.empty_cache()
