@@ -1,0 +1,9 @@
+.venv/
+.e2e_out/
+__pycache__/
+.env
+*.db
+storage/
+video-engine/envs/
+video-engine/weights/
+video-engine/bin/
