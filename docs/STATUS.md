@@ -62,6 +62,13 @@ Gateway (:8000) → heavy node (:8001) → LM Studio, on one laptop over localho
   front/back seam is cross-faded. Tested on a Coca-Cola glass bottle photo (335×597). Limits: back repeats the front
   print; soft double label at the 90° side view; glass is texture, no refraction; slight wobble at the base edge.
   Not yet used by `object_compositor.py` (which pastes the flat image).
+- **Full-video worst case (2026-12-12):** `tools/place_round_product.py` puts the 3D bottle on the ledge through the
+  whole 31 s clip, no hand-tuning: every frame is matched to one reference frame (SIFT on the surface band + RANSAC
+  similarity; ORB found only 1 shot of 18), product drawn where found (532/928 frames), ~110 s on CPU. Convincing in
+  the 4–8 s shots. Failures: floats slightly at 8.5 s; lands on the building wall at 10 s and 15 s (one 2D transform
+  for far building + near ledge = parallax error); drawn over a person's head at 19 s (no occlusion mask).
+  Next fixes: snap the base to the surface locally after the coarse match, person mask for occlusion, skip placements
+  near the frame edge.
 - **14B GGUF never ran.** Only its 10 GB transformer is on disk (`D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\`);
   VAE + text encoder missing (`prefetch_offline_weights.py`). Expect several times slower than 1.3B.
 - Gateway accepts any local `video_path` from the UI and serves it back. Fine on a private LAN, not on the internet.

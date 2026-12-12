@@ -11,7 +11,7 @@ Not handled: something passing *in front of* the product (needs a person mask).
 
 from __future__ import annotations
 
-from typing import List, Tuple
+from typing import List, Optional, Sequence, Tuple, Union
 
 import cv2
 import numpy as np
@@ -54,15 +54,50 @@ def track_similarity(frames: List[np.ndarray], box: Tuple[int, int, int, int]) -
     return out
 
 
+def track_to_reference(
+    ref: np.ndarray, frames: List[np.ndarray], box: Tuple[int, int, int, int], min_inliers: int = 10
+) -> List[Optional[np.ndarray]]:
+    """Per frame, the 2x3 similarity mapping `ref` coordinates into it, from features of `box` in `ref`; None where
+    the surface is not found. Matching every frame to one reference survives cuts and whip-pans and cannot drift;
+    jitter is smoothed within each run of found frames."""
+    sift = cv2.SIFT_create()  # ORB found the ledge in 1 shot of 18; SIFT copes with the scale/angle change between shots
+    x0, y0, x1, y1 = box
+    mask = np.zeros(ref.shape[:2], np.uint8)
+    mask[y0:y1, x0:x1] = 255
+    kr, dr = sift.detectAndCompute(cv2.cvtColor(ref, cv2.COLOR_RGB2GRAY), mask)
+    bf = cv2.BFMatcher(cv2.NORM_L2)
+    raw: List[Optional[np.ndarray]] = []
+    for f in frames:
+        kf, df = sift.detectAndCompute(cv2.cvtColor(f, cv2.COLOR_RGB2GRAY), None)
+        m = None
+        if df is not None and dr is not None and len(kf) > 10:
+            good = [a for a, b in (p for p in bf.knnMatch(dr, df, k=2) if len(p) == 2) if a.distance < 0.75 * b.distance]
+            if len(good) >= min_inliers:
+                est, inl = cv2.estimateAffinePartial2D(
+                    np.float32([kr[g.queryIdx].pt for g in good]), np.float32([kf[g.trainIdx].pt for g in good]),
+                    method=cv2.RANSAC, ransacReprojThreshold=3.0)
+                if est is not None and inl.sum() >= min_inliers:
+                    m = est
+        raw.append(m)
+    out: List[Optional[np.ndarray]] = list(raw)
+    for i, m in enumerate(raw):  # 5-frame moving average inside runs of found frames
+        if m is not None:
+            near = [raw[j] for j in range(max(0, i - 2), min(len(raw), i + 3)) if raw[j] is not None
+                    and np.abs(raw[j][:, 2] - m[:, 2]).max() < 25]  # a jump this big is a cut: don't average across it
+            out[i] = np.mean(near, axis=0)
+    return out
+
+
 def composite_object(
     frames: List[np.ndarray],
-    obj_rgba: Image.Image,
+    obj_rgba: Union[Image.Image, Sequence[Image.Image]],
     base_xy: Tuple[float, float],
     height_px: float,
-    transforms: List[np.ndarray],
+    transforms: Sequence[Optional[np.ndarray]],
 ) -> List[np.ndarray]:
-    """Stand `obj_rgba` (trimmed to its alpha) with its bottom-centre on `base_xy` (frame-0 coords)."""
-    obj = obj_rgba.crop(obj_rgba.split()[3].getbbox())
+    """Stand `obj_rgba` (trimmed to its alpha; one image, or one per frame) with its bottom-centre on `base_xy`
+    (reference coords). Frames whose transform is None are left unchanged."""
+    objs = obj_rgba if isinstance(obj_rgba, (list, tuple)) else [obj_rgba] * len(frames)
     h0, w0 = frames[0].shape[:2]
     # Sun tint: pull the product's white point toward the shot's average colour (gently).
     mean = frames[0].reshape(-1, 3).mean(0)
@@ -70,7 +105,11 @@ def composite_object(
     lum0 = None
     rng = np.random.default_rng(0)
     out = []
-    for f, m in zip(frames, transforms):
+    for f, m, obj in zip(frames, transforms, objs):
+        if m is None:
+            out.append(f)
+            continue
+        obj = obj.crop(obj.split()[3].getbbox())
         s = float(np.hypot(m[0, 0], m[1, 0]))
         ang = float(np.degrees(np.arctan2(m[1, 0], m[0, 0])))
         bx, by = cv2.transform(np.float32([[base_xy]]), m)[0, 0]
