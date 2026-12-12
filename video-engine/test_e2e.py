@@ -4,11 +4,13 @@ Run from repo root:  python video-engine/test_e2e.py   (outputs land in .e2e_out
 Starts the mock AI server on :8001 itself if it isn't already running.
 """
 import asyncio
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("USE_REAL_WORKERS", "false")  # fast by default even when .env enables real workers
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 

@@ -3,7 +3,9 @@ import asyncio
 import shutil
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "video-engine")]  # "video-engine" isn't an importable name
@@ -13,8 +15,9 @@ import numpy as np  # noqa: E402
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
-from sqlmodel import Session, SQLModel, func, select  # noqa: E402
+from sqlmodel import Field, Session, SQLModel, func, select  # noqa: E402
 
+import dispatcher  # noqa: E402
 from shared.schemas import VACE_FPS, VACE_FRAMES, BBox, EditTier, JobStatus  # noqa: E402
 from slicer import probe  # noqa: E402
 
@@ -54,6 +57,21 @@ class Approve(SQLModel):
     sender_role: SenderRole = SenderRole.BRAND
 
 
+class Reject(SQLModel):
+    sender_role: SenderRole = SenderRole.BRAND
+    reason: str = ""
+
+
+class ProjectSummary(SQLModel):
+    id: int
+    title: str
+    created_at: datetime
+    review_status: str = Field(description="uploading|analyzing|rendering (a job is running), failed, "
+                                           "no_video, approved, rejected, in_review")
+    latest_version: VideoVersion | None
+    latest_job: EditJob | None
+
+
 class ProjectDetail(SQLModel):
     project: Project
     messages: list[Message]
@@ -77,6 +95,25 @@ def create_project(body: ProjectCreate, s: Session = Depends(get_session)):
     p = Project.model_validate(body)
     s.add(p); s.commit(); s.refresh(p)
     return p
+
+
+@app.get("/projects", response_model=list[ProjectSummary], tags=["projects"],
+         summary="All projects, newest first, with their latest version's review status (UI sidebar)")
+def list_projects(s: Session = Depends(get_session)):
+    out = []
+    for p in s.exec(select(Project).order_by(Project.id.desc())).all():
+        v = s.exec(select(VideoVersion).where(VideoVersion.project_id == p.id)
+                   .order_by(VideoVersion.version_num.desc())).first()
+        job = s.exec(select(EditJob).where(EditJob.project_id == p.id).order_by(EditJob.id.desc())).first()
+        if job and job.status != JobStatus.READY:
+            status = job.status.value  # running, or the last job failed
+        elif not v:
+            status = "no_video"
+        else:
+            status = "approved" if v.is_approved else "rejected" if v.is_rejected else "in_review"
+        out.append(ProjectSummary(id=p.id, title=p.title, created_at=p.created_at, review_status=status,
+                                  latest_version=v, latest_job=job))
+    return out
 
 
 @app.get("/projects/{project_id}", response_model=ProjectDetail, tags=["projects"])
@@ -128,8 +165,9 @@ def post_message(project_id: int, body: MessageCreate, s: Session = Depends(get_
 
 @app.post("/projects/{project_id}/edits", response_model=EditJob, status_code=202, tags=["edits"],
           summary="Request an edit on the latest version; returns a job to poll",
-          description="bbox_* are in 720p-proxy pixels. If omitted, the AI analysis segment overlapping "
-                      "[start_sec, end_sec] is used. tier2_inpaint spans at most 5.06s (81 frames @16fps).")
+          description="bbox_* are in 720p-proxy pixels (>=4x4). If omitted, uses the overlapping AI analysis "
+                      "segment (or GroundingDINO text detection for tier2_inpaint when USE_REAL_WORKERS=true). "
+                      "tier2_inpaint spans at most 5.06s (81 frames @16fps).")
 async def create_edit(project_id: int, bg: BackgroundTasks,
                       start_sec: float = Form(..., ge=0), end_sec: float = Form(..., gt=0),
                       prompt: str = Form(...), tier: EditTier = Form(...),
@@ -137,9 +175,14 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
                       sender_role: SenderRole = Form(SenderRole.BRAND),
                       bbox_x: int | None = Form(None), bbox_y: int | None = Form(None),
                       bbox_w: int | None = Form(None, gt=0), bbox_h: int | None = Form(None, gt=0),
+                      mask_mode: Literal["auto", "sam2", "dino", "box"] = Form(
+                          "auto",
+                          description="Tier 2 mask mode when USE_REAL_WORKERS=true: 'auto' (SAM 2 with empty-surface "
+                                      "box fallback), 'dino' (GroundingDINO text->mask), 'sam2' (force SAM 2), "
+                                      "'box' (feathered rectangle, ideal for empty surfaces)"),
                       s: Session = Depends(get_session)):
     _project(s, project_id)
-    base = s.exec(select(VideoVersion).where(VideoVersion.project_id == project_id)
+    base = s.exec(select(VideoVersion).where(VideoVersion.project_id == project_id, VideoVersion.proxy_url.is_not(None))
                   .order_by(VideoVersion.version_num.desc())).first()
     if not base or not base.proxy_url:
         raise HTTPException(409, "upload a video and wait for its job to be ready first")
@@ -151,14 +194,33 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
     if tier == EditTier.INPAINT and end_sec - start_sec > VACE_FRAMES / VACE_FPS:
         raise HTTPException(422, f"tier2_inpaint edits span at most {VACE_FRAMES / VACE_FPS:.2f}s")
 
-    if None not in (bbox_x, bbox_y, bbox_w, bbox_h):
-        bbox = BBox(x=bbox_x, y=bbox_y, w=bbox_w, h=bbox_h)
+    box_fields = (bbox_x, bbox_y, bbox_w, bbox_h)
+    if any(v is not None for v in box_fields) and any(v is None for v in box_fields):
+        raise HTTPException(422, "provide all four of bbox_x, bbox_y, bbox_w, bbox_h or omit all four")
+
+    pinfo = await asyncio.to_thread(probe, to_path(base.proxy_url))
+    pw, ph = pinfo["width"], pinfo["height"]
+    if all(v is not None for v in box_fields):
+        if bbox_w < 4 or bbox_h < 4:
+            raise HTTPException(
+                422,
+                f"bbox too small ({bbox_w}x{bbox_h}px); bbox_* are in {pw}x{ph} proxy pixels "
+                "(leave bbox_* empty to use analysis segments or GroundingDINO auto-detection)",
+            )
+        x0, y0 = max(bbox_x, 0), max(bbox_y, 0)
+        x1, y1 = min(bbox_x + bbox_w, pw), min(bbox_y + bbox_h, ph)
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            raise HTTPException(422, f"bbox is outside the {pw}x{ph} proxy frame")
+        bbox: BBox | None = BBox(x=x0, y=y0, w=x1 - x0, h=y1 - y0)
     else:
         segs = (base.analysis or {}).get("segments", [])
         seg = next((g for g in segs if g["start_sec"] < end_sec and g["end_sec"] > start_sec), None)
-        if not seg:
+        if seg:
+            bbox = BBox(**seg["bbox"])
+        elif tier == EditTier.INPAINT and dispatcher.USE_REAL_WORKERS and mask_mode != "box":
+            bbox = None  # GroundingDINO will locate `prompt` on frame 0
+        else:
             raise HTTPException(422, "no bbox given and no analysis segment overlaps this time range")
-        bbox = BBox(**seg["bbox"])
 
     data = await product.read()
     if cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED) is None:
@@ -172,7 +234,7 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
     job.product_png_url = to_url(png)
     _log(s, project_id, sender_role, f"Requested {tier.value} edit {start_sec:.2f}-{end_sec:.2f}s: {prompt}", start_sec)
     s.add(job); s.commit(); s.refresh(job)
-    bg.add_task(process_edit, job.id, base.id, bbox)
+    bg.add_task(process_edit, job.id, base.id, bbox, mask_mode)
     return job
 
 
@@ -192,6 +254,19 @@ def approve(version_id: int, body: Approve, s: Session = Depends(get_session)):
     for other in s.exec(select(VideoVersion).where(VideoVersion.project_id == v.project_id)).all():
         other.is_approved = other.id == v.id
         s.add(other)
+    v.is_rejected = False
     _log(s, v.project_id, body.sender_role, f"Approved v{v.version_num}")
+    s.commit(); s.refresh(v)
+    return v
+
+
+@app.post("/versions/{version_id}/reject", response_model=VideoVersion, tags=["videos"],
+          summary="Mark a version rejected and log it (with an optional reason) in the project chat")
+def reject(version_id: int, body: Reject, s: Session = Depends(get_session)):
+    if not (v := s.get(VideoVersion, version_id)):
+        raise HTTPException(404, "version not found")
+    v.is_rejected, v.is_approved = True, False
+    s.add(v)
+    _log(s, v.project_id, body.sender_role, f"Rejected v{v.version_num}" + (f": {body.reason}" if body.reason else ""))
     s.commit(); s.refresh(v)
     return v

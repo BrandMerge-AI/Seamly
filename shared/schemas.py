@@ -1,4 +1,20 @@
-"""Shared contract between /app, /video-engine and the AI worker (real or mock)."""
+"""Shared contract between /app, /video-engine and the AI worker (real or mock).
+
+AI Worker HTTP Multipart Wire Contract (`AI_SERVER_URL`, default http://127.0.0.1:8001):
+1. `GET /health` -> `{"ok": true}`
+2. `POST /analyze` (multipart/form-data):
+   - `video`: File (720p proxy MP4, CFR, <=40s)
+   - `guidelines`: Form str (brand guidelines text)
+   - Returns: `AnalysisReport` JSON.
+     IMPORTANT: `Segment.bbox` MUST be in pixel coordinates of the uploaded proxy
+     (`0 <= x < proxy_width`, `0 <= y < proxy_height`), NOT normalized 0..1 or 0..1000 VLM coords.
+3. `POST /inpaint` (multipart/form-data):
+   - `video`: File (unmasked RGB MP4 crop, exact 832x480 @ 16fps, 81 frames)
+   - `mask`: File (binary mask MP4, exact 832x480 @ 16fps, 81 frames; WHITE 255 = inpaint, BLACK 0 = keep)
+   - `product`: File (brand product/logo PNG; alpha channel present — composite over white for VACE ref)
+   - `prompt`: Form str (edit instruction)
+   - Returns: `InpaintResponse` JSON (`video_b64` = base64 MP4 bytes, exact 832x480 @ 16fps, 81 frames).
+"""
 from enum import Enum
 
 from pydantic import BaseModel, Field

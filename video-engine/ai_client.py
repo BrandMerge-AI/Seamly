@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from shared.schemas import VACE_FPS, VACE_FRAMES, VACE_H, VACE_W, AnalysisReport, InpaintResponse
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-AI_SERVER = os.environ.get("AI_SERVER_URL", "http://localhost:8001").rstrip("/")
+AI_SERVER = os.environ.get("AI_SERVER_URL", "http://127.0.0.1:8001").rstrip("/")
 TIMEOUT = 600.0  # VACE renders can take minutes
 
 

@@ -1,9 +1,14 @@
 """Tier 1: planar logo/screen insertion. Track the surface on the 720p proxy, warp the brand PNG
-onto the native 4K frames. No AI model, no VRAM: CPU OpenCV + NVENC encode.
+onto the native 4K frames. Tracking: CoTracker3 subprocess when USE_REAL_WORKERS=true, else
+OpenCV LK + homography on the CPU. Rendering: OpenCV warp + NVENC encode.
 """
+import asyncio
+from pathlib import Path
+
 import cv2
 import numpy as np
 
+import dispatcher
 from shared.schemas import BBox
 from slicer import frame_writer, probe, read_frames
 
@@ -13,7 +18,7 @@ def track_corners(proxy_frames, bbox: BBox) -> list[np.ndarray]:
 
     Tracks features inside the box with LK optical flow and fits a RANSAC homography to frame 0,
     so corners stay put even when the corners themselves have no texture.
-    shortcut: LK drifts on long/fast shots; swap in CoTracker3 via dispatcher.run_in_venv then.
+    CPU fallback for CoTracker3 (USE_REAL_WORKERS); LK drifts more on long/fast shots.
     """
     x, y, w, h = bbox.x, bbox.y, bbox.w, bbox.h
     corners0 = np.float32([[x, y], [x + w, y], [x + w, y + h], [x, y + h]])
@@ -42,6 +47,14 @@ def track_corners(proxy_frames, bbox: BBox) -> list[np.ndarray]:
     return out
 
 
+def stabilize(corners: list[np.ndarray], bbox: BBox) -> list[np.ndarray]:
+    """Hold the last good pose wherever an external tracker's quad jumps, flips or balloons."""
+    max_step, out = 0.1 * np.hypot(bbox.w, bbox.h), [corners[0]]
+    for q in corners[1:]:
+        out.append(q if _plausible(out[-1], np.float32(q), max_step) else out[-1])
+    return out
+
+
 def _plausible(prev: np.ndarray, q: np.ndarray, max_step: float) -> bool:
     area = cv2.contourArea(q)
     return (cv2.isContourConvex(q) and 0.8 < area / max(cv2.contourArea(prev), 1e-6) < 1.25
@@ -62,10 +75,23 @@ def _fit_rgba(png_path: str, aspect: float) -> np.ndarray:
     return cv2.copyMakeBorder(img, ph // 2, ph - ph // 2, pw // 2, pw - pw // 2, cv2.BORDER_CONSTANT, value=0)
 
 
-def run_tier1(slice_path: str, proxy_slice_path: str, bbox: BBox, product_png: str, out: str) -> str:
-    """slice_path / proxy_slice_path: the same frame range cut from the native video and its proxy."""
+async def render_tier1(slice_path: str, proxy_slice_path: str, bbox: BBox, product_png: str, out: str,
+                       workdir: str) -> str:
+    corners = None
+    if dispatcher.USE_REAL_WORKERS:
+        corners = stabilize(await dispatcher.track_cotracker(proxy_slice_path, bbox, Path(workdir) / "corners.json"),
+                            bbox)
+    return await asyncio.to_thread(run_tier1, slice_path, proxy_slice_path, bbox, product_png, out, corners)
+
+
+def run_tier1(slice_path: str, proxy_slice_path: str, bbox: BBox, product_png: str, out: str,
+              corners: list[np.ndarray] | None = None) -> str:
+    """slice_path / proxy_slice_path: the same frame range cut from the native video and its proxy.
+    corners: per-frame proxy-px corners (e.g. from CoTracker3); tracked with OpenCV if None.
+    """
     info, pinfo = probe(slice_path), probe(proxy_slice_path)
-    corners = track_corners(read_frames(proxy_slice_path, pinfo), bbox)
+    if corners is None:
+        corners = track_corners(read_frames(proxy_slice_path, pinfo), bbox)
     if len(corners) != info["nb_frames"]:
         raise RuntimeError(f"proxy slice has {len(corners)} frames, native has {info['nb_frames']}")
     W, H = info["width"], info["height"]

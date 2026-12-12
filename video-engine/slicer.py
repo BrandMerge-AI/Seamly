@@ -5,15 +5,32 @@ source's colour matrix stated explicitly, so composited slices don't shift colou
 """
 import json
 import os
+import shutil
 import subprocess
 from contextlib import contextmanager
 from fractions import Fraction
 from functools import cache
+from pathlib import Path
 
 import numpy as np
 
-FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
-FFPROBE = os.environ.get("FFPROBE", "ffprobe")
+
+def _resolve_tool(env_key: str, name: str) -> str:
+    if val := os.environ.get(env_key):
+        return val
+    if found := shutil.which(name):
+        return found
+    if os.name == "nt" and (local := os.environ.get("LOCALAPPDATA")):
+        winget = Path(local) / "Microsoft" / "WinGet"
+        for c in (winget / "Links" / f"{name}.exe",
+                  *sorted((winget / "Packages").glob(f"Gyan.FFmpeg*/ffmpeg-*/bin/{name}.exe"))):
+            if c.exists():
+                return str(c)
+    return name
+
+
+FFMPEG = _resolve_tool("FFMPEG", "ffmpeg")
+FFPROBE = _resolve_tool("FFPROBE", "ffprobe")
 
 # ffprobe colour_space -> name accepted by the scale filter's *_color_matrix
 _MATRIX = {"bt709": "bt709", "bt2020nc": "bt2020", "bt2020c": "bt2020", "bt470bg": "bt470",
@@ -99,12 +116,15 @@ def extract_slice(src: str, start_sec: float, end_sec: float, out: str) -> str:
     return out
 
 
-def read_frames(path: str, info: dict):
-    """Yield HxWx3 uint8 BGR frames, decoded with the source's colour matrix."""
+def read_frames(path: str, info: dict, input_args: list[str] = (), vf: str | None = None):
+    """Yield HxWx3 uint8 BGR frames, decoded with the source's colour matrix.
+
+    input_args/vf: e.g. read a PNG sequence through a filter chain (vf must output info's size).
+    """
     w, h = info["width"], info["height"]
     m, r = _matrix(info)
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", path, "-vf",
-                          f"scale=in_color_matrix={m}:in_range={r}", "-f", "rawvideo",
+    p = subprocess.Popen([FFMPEG, "-v", "error", *input_args, "-i", path, "-vf",
+                          vf or f"scale=in_color_matrix={m}:in_range={r}", "-f", "rawvideo",
                           "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     size = w * h * 3
     try:

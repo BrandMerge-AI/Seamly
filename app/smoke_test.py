@@ -5,6 +5,7 @@ Run from repo root:  python app/smoke_test.py
 Starts the mock AI server (:8001) and the API (:8000) if they aren't already running.
 Writes to the real seamly.db / storage/ (dev data).
 """
+import os
 import subprocess
 import sys
 import time
@@ -18,16 +19,20 @@ import httpx  # noqa: E402
 from slicer import probe  # noqa: E402
 from test_e2e import ensure_server, frame_at, make_test_media, psnr  # noqa: E402
 
-API = "http://localhost:8000"
+API = "http://127.0.0.1:8000"
 
 
 def ensure_api():
     try:
         httpx.get(f"{API}/openapi.json", timeout=1)
+        print("using the API already running on :8000 (its own USE_REAL_WORKERS setting applies)")
         return None
     except httpx.TransportError:
         pass
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8000"], cwd=ROOT)
+    # explicit, so a USE_REAL_WORKERS=true in .env doesn't slow the default smoke run down
+    env = {**os.environ, "USE_REAL_WORKERS": os.environ.get("USE_REAL_WORKERS", "false")}
+    print(f"starting API with USE_REAL_WORKERS={env['USE_REAL_WORKERS']}")
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8000"], cwd=ROOT, env=env)
     for _ in range(100):
         try:
             httpx.get(f"{API}/openapi.json", timeout=1)
@@ -79,6 +84,11 @@ def main():
             r = c.post(f"/projects/{pid}/edits", files={"product": ("p.png", b"not an image")},
                        data={"start_sec": 1, "end_sec": 3, "prompt": "x", "tier": "tier2_inpaint"})
             assert r.status_code == 422, r.text
+            with open(png, "rb") as f:
+                r = c.post(f"/projects/{pid}/edits", files={"product": f},
+                           data={"start_sec": 1, "end_sec": 3, "prompt": "x", "tier": "tier1_planar",
+                                 "bbox_x": 0, "bbox_y": 0, "bbox_w": 1, "bbox_h": 1})
+            assert r.status_code == 422 and "too small" in r.text, r.text
 
             print("tier2 edit (bbox from analysis)")
             with open(png, "rb") as f:
@@ -115,6 +125,12 @@ def main():
             assert v["is_approved"]
             d = c.get(f"/projects/{pid}").json()
             assert [x["is_approved"] for x in d["versions"]] == [False, False, True]
+
+            r = c.post(f"/versions/{v2_id}/reject", json={"sender_role": "brand", "reason": "logo too small"})
+            assert r.raise_for_status().json()["is_rejected"]
+            row = next(p for p in c.get("/projects").raise_for_status().json() if p["id"] == pid)
+            assert row["review_status"] == "approved" and row["latest_version"]["id"] == v3_id, row
+            d = c.get(f"/projects/{pid}").json()
             print(f"chat log ({len(d['messages'])} messages):")
             for m in d["messages"]:
                 print(f"  [{m['sender_role']}] {m['content']}")

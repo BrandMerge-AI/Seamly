@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
-from sqlalchemy import JSON, Column
+from sqlalchemy import JSON, Column, text
 from sqlmodel import Field, Session, SQLModel, create_engine
 
 from shared.schemas import EditTier, JobStatus
@@ -46,6 +46,7 @@ class VideoVersion(SQLModel, table=True):
     file_url: str = Field(description="Native-resolution video, served with HTTP Range support")
     proxy_url: str | None = Field(default=None, description="720p proxy; null until generated")
     is_approved: bool = False
+    is_rejected: bool = False
     analysis: dict | None = Field(default=None, sa_column=Column(JSON),
                                   description="AnalysisReport from the AI worker")
     created_at: datetime = Field(default_factory=_now)
@@ -68,6 +69,10 @@ class EditJob(SQLModel, table=True):
 
 def init_db():
     SQLModel.metadata.create_all(engine)
+    with engine.begin() as c:  # columns added after a table existed (create_all never alters tables)
+        cols = {r[1] for r in c.execute(text("PRAGMA table_info(video_versions)"))}
+        if "is_rejected" not in cols:
+            c.execute(text("ALTER TABLE video_versions ADD COLUMN is_rejected BOOLEAN NOT NULL DEFAULT 0"))
 
 
 def get_session():
