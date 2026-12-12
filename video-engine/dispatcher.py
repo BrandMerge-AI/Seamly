@@ -84,6 +84,16 @@ async def upscale_esrgan(in_dir: str | Path, out_dir: str | Path) -> subprocess.
     return await run_in_venv("venv_esrgan", WORKERS / "run_esrgan.py", "--in-dir", in_dir, "--out-dir", out_dir)
 
 
+async def compute_person_and_depth(clip: str, out_dir: str | Path) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """RVM person matting + Depth-Anything-V2-Small depth maps on a 720p proxy clip via venv_sam2."""
+    npz = Path(out_dir) / "occlusion_maps.npz"
+    await run_in_venv("venv_sam2", WORKERS / "run_occlusion.py", "--video", clip, "--out", npz)
+    with np.load(npz) as data:
+        person = [data["person"][i] for i in range(len(data["person"]))]
+        depth = [data["depth"][i] for i in range(len(data["depth"]))]
+    return person, depth
+
+
 @cache
 def rife_gpu_id() -> str | None:
     """Vulkan index of the NVIDIA GPU. On laptops device 0 is often the iGPU, which 'auto' may pick."""

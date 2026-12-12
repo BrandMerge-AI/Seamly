@@ -10,10 +10,11 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root: shared/, adspot_finder.py
+
 from shared.schemas import AnalysisReport, AudienceContext, BBox, EditTier, Segment, SponsorAsset
 from slicer import FFMPEG, FFPROBE
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # adspot_finder.py (Radu's) is at the repo root
 # Radu's helpers find ffmpeg with shutil.which; the shell PATH may be stale (slicer resolves winget installs).
 if Path(FFMPEG).parent != Path("."):
     os.environ["PATH"] = str(Path(FFMPEG).parent) + os.pathsep + os.environ.get("PATH", "")
@@ -24,7 +25,11 @@ from adspot_finder import (  # noqa: E402
 from radu_heavy_node_16gb_vram.vlm_director import sample_candidate_frames  # noqa: E402
 
 CHUNK_SEC = 15.0
-ROUTE_TO_TIER = {"cotracker_2d_fast": EditTier.PLANAR, "wan21_vace_3d": EditTier.INPAINT}
+ROUTE_TO_TIER = {
+    "cotracker_2d_fast": EditTier.PLANAR,
+    "wan21_vace_3d": EditTier.INPAINT,
+    "object_compositor_3d": EditTier.OBJECT,
+}
 TIER_TO_ROUTE = {v: k for k, v in ROUTE_TO_TIER.items()}
 # flat or label-critical placements go to the exact 2D route; generated content to Wan (D6)
 PIPELINE_FOR_MODE = {"flat_signage": "cotracker_2d_fast", "apparel_logo": "cotracker_2d_fast",
@@ -84,6 +89,13 @@ def plan_to_analysis(plan: dict, pw: int, ph: int, duration: float) -> dict:
     c = plan["compliance"]
     segments = []
     bbox = norm_to_bbox(plan["mask_bbox_norm"], pw, ph)
+    sp = plan.get("surface_placement")
+    if bbox is None and sp and sp.get("base_xy") and sp.get("height_px"):
+        h_px = max(16, round(float(sp["height_px"])))
+        w_px = max(16, round(h_px * 0.55))
+        bx = min(max(round(float(sp["base_xy"][0]) - w_px / 2), 0), max(0, pw - w_px))
+        by = min(max(round(float(sp["base_xy"][1]) - h_px), 0), max(0, ph - h_px))
+        bbox = BBox(x=bx, y=by, w=min(w_px, pw - bx), h=min(h_px, ph - by))
     start, end = float(plan["adspot_start_sec"]), min(float(plan["adspot_end_sec"]), duration)
     if bbox and end > start:
         segments.append(Segment(

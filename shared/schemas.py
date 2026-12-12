@@ -31,7 +31,8 @@ if VACE_FRAMES % 4 != 1 or VACE_FRAMES < 5:
 
 class EditTier(str, Enum):
     PLANAR = "tier1_planar"    # flat surface: logo/screen warp, no AI
-    INPAINT = "tier2_inpaint"  # object edit via VACE crop-and-composite
+    INPAINT = "tier2_inpaint"  # generative object/storefront edit via VACE crop-and-composite
+    OBJECT = "tier3_object"    # tracked surface product placement (exact brand label, shadow & occlusion)
 
 
 class JobStatus(str, Enum):

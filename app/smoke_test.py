@@ -16,9 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "video-engine")]
 
 import httpx  # noqa: E402
+import numpy as np  # noqa: E402
 
 from slicer import probe  # noqa: E402
+from shared.schemas import BBox  # noqa: E402
 from test_e2e import ensure_server, frame_at, make_test_media, psnr  # noqa: E402
+from tier2_composite import plan_crop  # noqa: E402
 
 API = "http://127.0.0.1:8000"
 
@@ -124,8 +127,17 @@ def main():
             for k in ("width", "height", "fps", "nb_frames", "codec", "pix_fmt", "audio_codec"):
                 assert a[k] == b[k], f"{k}: {a[k]} != {b[k]}"
             out = str(ROOT / vs[v3_id]["file_url"].lstrip("/"))
-            fa, fb = frame_at(src, a, 240), frame_at(out, b, 240)  # t=8s: only the tier1 edit covers it
-            logo, rest = psnr(fa[1200:1650, 300:900], fb[1200:1650, 300:900]), psnr(fa[:1000], fb[:1000])
+            fa, fb = frame_at(src, a, 240), frame_at(out, b, 240)  # t=8s
+            # "rest" = 150 px clear of the tier1 box and of the tier2 crop the AI picked: feathers and tier1 tracking
+            # on the moving test pattern spread ~100 px past the boxes
+            m, keep = 150, np.ones(fa.shape[:2], bool)
+            keep[1200 - m:1650 + m, 300 - m:900 + m] = False
+            if seg["start_sec"] <= 8 < seg["end_sec"]:
+                an = v1["analysis"]
+                _, (cx, cy, cw, ch) = plan_crop(BBox(**seg["bbox"]), (an["proxy_width"], an["proxy_height"]),
+                                                (a["width"], a["height"]))
+                keep[max(cy - m, 0):cy + ch + m, max(cx - m, 0):cx + cw + m] = False
+            logo, rest = psnr(fa[1200:1650, 300:900], fb[1200:1650, 300:900]), psnr(fa[keep], fb[keep])
             print(f"  t=8s PSNR  tier1 box: {logo:.1f}dB  rest: {rest:.1f}dB")
             assert logo < 20 and rest > 38, "tier1 logo missing or frame damaged"
 

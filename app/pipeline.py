@@ -14,6 +14,7 @@ from shared.schemas import AudienceContext, BBox, EditTier, JobStatus, SponsorAs
 from slicer import FFMPEG, extract_slice, probe, run, splice
 from tier1_planar import render_tier1
 from tier2_composite import run_tier2_range
+from tier3_object import render_tier3
 
 from .db import (ROOT, Campaign, EditJob, PartnerProfile, Project, SocialAccount, User, VideoVersion,
                  engine)
@@ -127,8 +128,9 @@ def _cleanup_workdir(wd: Path):
             item.unlink(missing_ok=True)
 
 
-async def process_edit(job_id: int, base_version_id: int, bbox: BBox | None, mask_mode: str = "auto"):
-    """rendering -> slice -> tier1/tier2 -> splice -> new proxy -> new video_version -> ready"""
+async def process_edit(job_id: int, base_version_id: int, bbox: BBox | None, mask_mode: str = "auto",
+                       explicit_bbox: bool = False, use_lathe: bool = False):
+    """rendering -> slice -> tier1/tier2/tier3 -> splice -> new proxy -> new video_version -> ready"""
     wd: Path | None = None
     try:
         with Session(engine) as s:
@@ -153,6 +155,16 @@ async def process_edit(job_id: int, base_version_id: int, bbox: BBox | None, mas
                 edited, driver = await run_tier2_range(src, proxy, start, end, bbox, prompt, png, str(wd), mask_mode,
                                                        job_id=str(job_id),
                                                        negative_prompt=plan.get("vace_negative_prompt", ""))
+            elif tier == EditTier.OBJECT:
+                native = await asyncio.to_thread(extract_slice, src, start, end, str(wd / "slice.mp4"))
+                proxy_slice = await asyncio.to_thread(extract_slice, proxy, start, end, str(wd / "proxy_slice.mp4"))
+                sp = None if explicit_bbox else plan.get("surface_placement")
+                if sp and not (start - 0.5 <= float(sp.get("key_frame_time_sec", start)) <= end + 0.5):
+                    sp = None
+                edited, driver = await render_tier3(
+                    native, proxy_slice, bbox, png, str(wd / "edited.mp4"), str(wd),
+                    surface_placement=sp, slice_start_sec=start, use_lathe=use_lathe,
+                )
             else:
                 native = await asyncio.to_thread(extract_slice, src, start, end, str(wd / "slice.mp4"))
                 proxy_slice = await asyncio.to_thread(extract_slice, proxy, start, end, str(wd / "proxy_slice.mp4"))

@@ -29,6 +29,16 @@ def _even(v: float) -> int:
     return int(v) // 2 * 2
 
 
+def _chunk_vace_frames(n_native: int, fps: float) -> int:
+    """Smallest 4k+1 VACE frame count (>= min(81, VACE_FRAMES)) covering `n_native` source frames.
+    81 frames (~5.06s @16fps) is one full color-stable Wan 2.1 VACE 1.3B window; short <=5s edits
+    pad only to 81 instead of 241, avoiding 3 redundant diffusion windows on cloned frames."""
+    raw = max(2, math.ceil(n_native * VACE_FPS / float(fps)))
+    floor_f = min(81, VACE_FRAMES)
+    aligned = max(floor_f, ((raw - 1 + 3) // 4) * 4 + 1)
+    return min(VACE_FRAMES, aligned)
+
+
 def plan_crop(bbox: BBox, proxy_wh: tuple[int, int], frame_wh: tuple[int, int]):
     """Map a proxy bbox to native pixels and grow it to a padded crop with VACE's aspect ratio.
 
@@ -211,8 +221,9 @@ async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int
              if info[k] and info[k] != "unknown" for a in (f, info[k])]
 
     crop_mp4, mask_mp4 = str(wd / "vace_in.mp4"), str(wd / "vace_mask.mp4")
+    v_frames = _chunk_vace_frames(n, float(info["fps"]))
     await asyncio.to_thread(_make_vace_inputs, slice_path, info, wd, (bx, by, bw, bh), (cx, cy, cw, ch),
-                            crop_proxy, masks, color, crop_mp4, mask_mp4)
+                            crop_proxy, masks, color, crop_mp4, mask_mp4, v_frames)
     raw_vace = wd / "vace_out_raw.mp4"  # network wait, no thread needed
     crop = (cx, cy, cw, ch)
     kx, ky = VACE_W / cw, VACE_H / ch
@@ -220,8 +231,8 @@ async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int
     driver = await vace_inpaint(job_id, chunk_id, crop_mp4, mask_mp4, product_png, prompt, str(raw_vace),
                                 negative_prompt=negative_prompt, mask_bbox_norm=mask_norm,
                                 anchor_png=anchor[1] if anchor and anchor[0] == crop else None)
-    # last *active* 16 fps frame (the input is padded to VACE_FRAMES by cloning) anchors the next chunk
-    last = min(VACE_FRAMES, math.ceil(n * VACE_FPS / float(info["fps"]))) - 1
+    # last *active* 16 fps frame (the input is padded to v_frames by cloning) anchors the next chunk
+    last = min(v_frames, math.ceil(n * VACE_FPS / float(info["fps"]))) - 1
     next_anchor = str(wd / "anchor.png")
     await asyncio.to_thread(run, [FFMPEG, "-y", "-v", "error", "-i", str(raw_vace), "-vf",
                                   f"select=eq(n\\,{last})", "-frames:v", "1", next_anchor])
@@ -229,7 +240,7 @@ async def run_tier2(slice_path: str, bbox: BBox | None, proxy_wh: tuple[int, int
     await asyncio.to_thread(match_colors, crop_mp4, str(raw_vace), wd / "vace_mask", info, str(patch_vace))
 
     if dispatcher.USE_REAL_WORKERS:
-        patch = await _restore_real(str(patch_vace), info, wd, cw)
+        patch = await _restore_real(str(patch_vace), info, wd, cw, v_frames)
     else:
         patch = str(wd / "patch_native.mp4")
         await asyncio.to_thread(interpolate_fps, str(patch_vace), patch, (cw, ch), info["fps"], n, color)
@@ -244,11 +255,11 @@ def match_colors(sent_mp4: str, got_mp4: str, mask_dir: Path, info: dict, out_mp
     low-diversity backgrounds like sky/walls never distort novel product colours)."""
     vinfo = {**info, "width": VACE_W, "height": VACE_H}
     sent, got = list(read_frames(sent_mp4, vinfo)), list(read_frames(got_mp4, vinfo))
-    if len(got) != VACE_FRAMES:
-        raise RuntimeError(f"/v1/vace/inpaint patch decodes to {len(got)} frames, expected {VACE_FRAMES}")
+    if len(got) != len(sent):
+        raise RuntimeError(f"/v1/vace/inpaint patch decodes to {len(got)} frames, expected {len(sent)}")
     grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
     xs, ys = [], []
-    for j in range(0, VACE_FRAMES, 4):
+    for j in range(0, len(got), 4):
         keep = cv2.dilate(cv2.imread(str(mask_dir / f"{j:05d}.png"), cv2.IMREAD_GRAYSCALE), grow)[::4, ::4] == 0
         xs.append(got[j][::4, ::4][keep]); ys.append(sent[j][::4, ::4][keep])
     X, Y = np.concatenate(xs).astype(np.float32), np.concatenate(ys).astype(np.float32)
@@ -276,12 +287,13 @@ def match_colors(sent_mp4: str, got_mp4: str, mask_dir: Path, info: dict, out_mp
     return M
 
 
-def _make_vace_inputs(slice_path, info, wd, bbox, crop, crop_proxy, masks, color, crop_mp4, mask_mp4):
+def _make_vace_inputs(slice_path, info, wd, bbox, crop, crop_proxy, masks, color, crop_mp4, mask_mp4,
+                      v_frames: int = VACE_FRAMES):
     (bx, by, bw, bh), (cx, cy, cw, ch) = bbox, crop
-    # 1. crop -> 832x480 @16fps, exactly 81 frames (last frame cloned if the slice is short)
+    # 1. crop -> 832x480 @16fps, exactly v_frames (4k+1) frames (last frame cloned if the slice is short)
     run([FFMPEG, "-y", "-v", "error", "-i", slice_path, "-vf",
          f"crop={cw}:{ch}:{cx}:{cy},scale={VACE_W}:{VACE_H}:flags=lanczos,fps={VACE_FPS},"
-         "tpad=stop_mode=clone:stop=-1", "-frames:v", str(VACE_FRAMES), *_LOSSLESSISH, *color, crop_mp4])
+         "tpad=stop_mode=clone:stop=-1", "-frames:v", str(v_frames), *_LOSSLESSISH, *color, crop_mp4])
 
     # 2. binary mask video in VACE coordinates (separate kx/ky handles clamped aspect ratios)
     mdir = wd / "vace_mask"; mdir.mkdir(exist_ok=True)
@@ -291,7 +303,7 @@ def _make_vace_inputs(slice_path, info, wd, bbox, crop, crop_proxy, masks, color
         rect[round((by - cy) * ky):round((by - cy + bh) * ky),
              round((bx - cx) * kx):round((bx - cx + bw) * kx)] = 255
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))  # small margin around the object for VACE
-    for j in range(VACE_FRAMES):
+    for j in range(v_frames):
         if masks is None:
             m = rect
         else:  # 16fps frame j shows source frame round(j * fps / 16), as ffmpeg's fps filter picks
@@ -299,14 +311,14 @@ def _make_vace_inputs(slice_path, info, wd, bbox, crop, crop_proxy, masks, color
             m = cv2.dilate((_crop_mask(src, crop_proxy, (VACE_W, VACE_H)) > 0.5).astype(np.uint8) * 255, kernel)
         cv2.imwrite(str(mdir / f"{j:05d}.png"), m)
     run([FFMPEG, "-y", "-v", "error", "-framerate", str(VACE_FPS), "-i", str(mdir / "%05d.png"),
-         "-frames:v", str(VACE_FRAMES), *_LOSSLESSISH, mask_mp4])
+         "-frames:v", str(v_frames), *_LOSSLESSISH, mask_mp4])
 
 
-async def _restore_real(patch_vace: str, info: dict, wd: Path, cw: int) -> str:
+async def _restore_real(patch_vace: str, info: dict, wd: Path, cw: int, v_frames: int = VACE_FRAMES) -> str:
     """VACE patch -> active PNGs -> (Real-ESRGAN x2) -> RIFE to source FPS. Returns the PNG folder."""
     m, r = _matrix(info)
     # Only extract/upscale/interpolate active VACE frames (skipping cloned padding on short slices)
-    v_used = min(VACE_FRAMES, max(2, math.ceil(info["nb_frames"] * VACE_FPS / float(info["fps"])) + 1))
+    v_used = min(v_frames, max(2, math.ceil(info["nb_frames"] * VACE_FPS / float(info["fps"])) + 1))
     raw, esr, rife = wd / "patch_png", wd / "patch_esrgan", wd / "patch_rife"
     for d in (raw, esr, rife):
         shutil.rmtree(d, ignore_errors=True)

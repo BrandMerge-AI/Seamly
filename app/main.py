@@ -18,7 +18,8 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from sqlmodel import Field, Session, SQLModel, func, select  # noqa: E402
 
 import dispatcher  # noqa: E402
-from shared.schemas import BBox, EditTier, JobStatus  # noqa: E402
+from ai_client import HEAVY_LOCK, health as heavy_health  # noqa: E402
+from shared.schemas import VACE_FRAMES, BBox, EditTier, JobStatus  # noqa: E402
 from slicer import probe  # noqa: E402
 
 from .auth import current_user_optional, router as auth_router, to_public  # noqa: E402
@@ -112,6 +113,24 @@ def _log(s: Session, project_id: int, role: SenderRole, content: str,
 
 
 # ---- routes ----
+@app.get("/health", tags=["system"], summary="Gateway + heavy-node cluster status")
+async def gateway_health():
+    heavy = {"status": "busy" if HEAVY_LOCK.locked() else "offline"}
+    try:
+        heavy = await heavy_health()
+    except Exception as exc:
+        if not HEAVY_LOCK.locked():
+            heavy = {"status": "offline", "error": str(exc)[:200]}
+    return {
+        "status": "ok",
+        "role": "gateway_8gb",
+        "use_real_workers": dispatcher.USE_REAL_WORKERS,
+        "vace_max_frames": VACE_FRAMES,
+        "supported_tiers": [t.value for t in EditTier],
+        "heavy_node": heavy,
+    }
+
+
 @app.post("/projects", response_model=Project, tags=["projects"])
 def create_project(body: ProjectCreate, actor: User | None = Depends(current_user_optional),
                    s: Session = Depends(get_session)):
@@ -235,6 +254,9 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
                           description="Tier 2 mask mode when USE_REAL_WORKERS=true: 'auto' (SAM 2 with empty-surface "
                                       "box fallback), 'dino' (GroundingDINO text->mask), 'sam2' (force SAM 2), "
                                       "'box' (feathered rectangle, ideal for empty surfaces)"),
+                      use_lathe: bool = Form(
+                          False,
+                          description="Tier 3 option: wrap a round bottle/can photo onto a 3D cylindrical lathe"),
                       s: Session = Depends(get_session)):
     _project(s, project_id)
     base = s.exec(select(VideoVersion).where(VideoVersion.project_id == project_id, VideoVersion.proxy_url.is_not(None))
@@ -266,7 +288,8 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
 
     pinfo = await asyncio.to_thread(probe, to_path(base.proxy_url))
     pw, ph = pinfo["width"], pinfo["height"]
-    if all(v is not None for v in box_fields):
+    explicit_bbox = all(v is not None for v in box_fields)
+    if explicit_bbox:
         if bbox_w < 4 or bbox_h < 4:
             raise HTTPException(
                 422,
@@ -280,8 +303,11 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
         bbox: BBox | None = BBox(x=x0, y=y0, w=x1 - x0, h=y1 - y0)
     else:
         seg = next((g for g in segs if g["start_sec"] < end_sec and g["end_sec"] > start_sec), None)
+        sp = ((base.analysis or {}).get("plan") or {}).get("surface_placement")
         if seg:
             bbox = BBox(**seg["bbox"])
+        elif tier == EditTier.OBJECT and sp and sp.get("base_xy") and sp.get("height_px"):
+            bbox = None  # tier3_object uses photogrammetric surface_placement directly
         elif tier == EditTier.INPAINT and dispatcher.USE_REAL_WORKERS and mask_mode != "box":
             bbox = None  # GroundingDINO will locate `prompt` on frame 0
         else:
@@ -299,7 +325,7 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
     job.product_png_url = to_url(png)
     _log(s, project_id, sender_role, f"Requested {tier.value} edit {start_sec:.2f}-{end_sec:.2f}s: {prompt}", start_sec)
     s.add(job); s.commit(); s.refresh(job)
-    bg.add_task(process_edit, job.id, base.id, bbox, mask_mode)
+    bg.add_task(process_edit, job.id, base.id, bbox, mask_mode, explicit_bbox, use_lathe)
     return job
 
 

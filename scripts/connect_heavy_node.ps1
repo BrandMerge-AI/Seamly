@@ -31,8 +31,11 @@ if ($NoStart) {
     if (-not $RepoPath) { throw "Pass -RepoPath (the Seamly folder on the heavy node), or -NoStart." }
     # remote side runs in cmd.exe (Windows OpenSSH default shell). The server binds 127.0.0.1 only: reachable
     # through this tunnel, not from the network. `lms server start` is a no-op if LM Studio's server is already up.
-    $remote = "(lms server start >nul 2>&1) & cd /d `"$RepoPath`" && `"$Python`" -u radu_heavy_node_16gb_vram\server.py " +
+    # SSH sessions get only the system PATH: add the user-PATH folders of winget's ffmpeg and LM Studio's `lms`.
+    $remote = "set `"PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links;%USERPROFILE%\.lmstudio\bin;%PATH%`" & " +
+              "(lms server start >nul 2>&1) & cd /d `"$RepoPath`" && `"$Python`" -u radu_heavy_node_16gb_vram\server.py " +
               "--host 127.0.0.1 --port 8001 --vace-driver $Driver" + $(if ($VlmModel) { " --vlm-model `"$VlmModel`"" } else { "" })
     Write-Host "Starting the heavy node on $HostName ($Driver) and tunnelling it to http://127.0.0.1:$LocalPort ..."
-    ssh -t @tunnel $remote
+    $ttyArgs = if ([Console]::IsInputRedirected) { @() } else { @("-t") }
+    ssh @ttyArgs @tunnel $remote
 }

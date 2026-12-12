@@ -38,6 +38,10 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 from radu_heavy_node_16gb_vram.vram_guard import ensure_vram_for_wan21
 
 
+DEFAULT_LOCAL_DIFFUSERS_CANDIDATES: List[Path] = [
+    Path(r"D:\LLM AI Models\Wan-AI\Wan2.1-VACE-1.3B-diffusers"),
+    Path(r"D:\LLM AI Models\Wan-AI\Wan2.1-VACE-14B-diffusers"),
+]
 DEFAULT_LOCAL_GGUF_CANDIDATES: List[Path] = [
     Path(r"D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\Wan2.1_14B_VACE-Q4_K_S.gguf"),
     Path(r"D:\LLM AI Models\Wan21_VACE_Companion\Wan2.1_14B_VACE-Q4_K_S.gguf"),
@@ -53,6 +57,16 @@ def auto_discover_wan_weights(explicit_path: str = "") -> Optional[Path]:
     env_p = os.environ.get("WAN_VACE_MODEL_PATH", "")
     if env_p and Path(env_p).exists():
         return Path(env_p)
+    # Prefer self-contained diffusers directories (ship their own VAE, tokenizer & UMT5 text encoder)
+    for cand in DEFAULT_LOCAL_DIFFUSERS_CANDIDATES:
+        if (cand / "model_index.json").exists():
+            return cand
+    wan_dir = Path(r"D:\LLM AI Models\Wan-AI")
+    if wan_dir.exists():
+        for d in sorted(wan_dir.glob("*VACE*")):
+            if d.is_dir() and (d / "model_index.json").exists():
+                return d
+    # Fall back to GGUF single-file weights
     for cand in DEFAULT_LOCAL_GGUF_CANDIDATES:
         if cand.exists():
             return cand
@@ -63,6 +77,19 @@ def auto_discover_wan_weights(explicit_path: str = "") -> Optional[Path]:
         if ggufs:
             return ggufs[0]
     return None
+
+
+def _diffusion_wh(bw: int, bh: int, max_side: int = 0) -> Tuple[int, int]:
+    """Cap internal Wan VACE diffusion canvas to `max_side` (multiples of 16, preserving aspect).
+    Because the gateway already sends a tight crop around the target object, 512x288 keeps crisp
+    object detail (upscaled on the gateway by Real-ESRGAN 2x) while running ~4-5x faster on 16 GB GPUs."""
+    limit = max_side or int(os.environ.get("WAN_MAX_SIDE", "512"))
+    if limit <= 0 or max(bw, bh) <= limit:
+        return bw, bh
+    scale = limit / float(max(bw, bh))
+    dw = max(128, int(round(bw * scale / 16)) * 16)
+    dh = max(128, int(round(bh * scale / 16)) * 16)
+    return dw, dh
 
 
 def mask_crop_box(
@@ -127,8 +154,9 @@ class Wan21VACERunner:
     def has_pytorch_diffusers_runtime(self) -> bool:
         try:
             import diffusers  # type: ignore
-            import gguf  # type: ignore  # noqa: F401
             import torch  # type: ignore
+            if self.is_gguf_file():
+                import gguf  # type: ignore  # noqa: F401
             return hasattr(diffusers, "WanVACEPipeline") and torch.cuda.is_available()
         except Exception:
             return False
@@ -292,39 +320,59 @@ class Wan21VACERunner:
         target_w: int = 832,
         target_h: int = 480,
         fps: int = 16,
-        num_inference_steps: int = 16,
+        num_inference_steps: int = 14,
     ) -> Tuple[Path, str]:
         active_driver = self.resolve_active_driver()
         out_video_path.parent.mkdir(parents=True, exist_ok=True)
+        steps = int(os.environ.get("WAN_STEPS", str(num_inference_steps)))
 
         frames = self._read_video_frames_rgb(control_video_path, target_w, target_h, fps)
         masks = self._read_mask_frames_l(mask_video_or_png_path, len(frames), target_w, target_h)
 
         if active_driver in ("diffusers_gguf", "diffusers"):
             box = mask_crop_box(masks, target_w, target_h)
-            print(f"  [Wan 2.1 VACE] Generating only crop {box} ({box[2] - box[0]}x{box[3] - box[1]} of {target_w}x{target_h})")
+            bw, bh = box[2] - box[0], box[3] - box[1]
+            dw, dh = _diffusion_wh(bw, bh)
+            print(
+                f"  [Wan 2.1 VACE] Crop {box} ({bw}x{bh} of {target_w}x{target_h}) -> "
+                f"diffusion {dw}x{dh} @ {steps} steps ({len(frames)} frames)"
+            )
             anchor = prev_chunk_last_frame_path
             if anchor and anchor.exists():
                 anchor = out_video_path.parent / "prev_anchor_crop.png"
-                Image.open(prev_chunk_last_frame_path).convert("RGB").resize((target_w, target_h)).crop(box).save(anchor)
+                anc_im = Image.open(prev_chunk_last_frame_path).convert("RGB").resize((target_w, target_h)).crop(box)
+                if (dw, dh) != (bw, bh):
+                    anc_im = anc_im.resize((dw, dh), Image.Resampling.LANCZOS)
+                anc_im.save(anchor)
             # VACE adds new content only where the mask is hard 1 and the pixels are neutral gray;
             # given the original desk pixels it just re-tints them (seen in the first 1.3B test).
-            hard = [m.crop(box).point(lambda v: 255 if v > 127 else 0) for m in masks]
-            gray = Image.new("RGB", hard[0].size, (128, 128, 128))
+            hard_box = [m.crop(box).point(lambda v: 255 if v > 127 else 0) for m in masks]
+            gray_box = Image.new("RGB", (bw, bh), (128, 128, 128))
+            ctrl_inputs = [Image.composite(gray_box, f.crop(box), hm) for f, hm in zip(frames, hard_box)]
+            if (dw, dh) != (bw, bh):
+                ctrl_inputs = [im.resize((dw, dh), Image.Resampling.LANCZOS) for im in ctrl_inputs]
+                hard_inputs = [
+                    hm.resize((dw, dh), Image.Resampling.NEAREST).point(lambda v: 255 if v > 127 else 0)
+                    for hm in hard_box
+                ]
+            else:
+                hard_inputs = hard_box
             generated = self._run_diffusers_chained(
-                frames=[Image.composite(gray, f.crop(box), hm) for f, hm in zip(frames, hard)],
-                masks=hard,
+                frames=ctrl_inputs,
+                masks=hard_inputs,
                 brand_ref_png_path=brand_ref_png_path,
                 vace_prompt=vace_prompt,
                 negative_prompt=negative_prompt,
                 prev_anchor_path=anchor,
-                target_w=box[2] - box[0],
-                target_h=box[3] - box[1],
-                steps=num_inference_steps,
+                target_w=dw,
+                target_h=dh,
+                steps=steps,
             )
             # Paste through the mask: outside it the frame stays the original pixels, not a VAE round-trip.
             edited_frames = []
             for frame, gen, mask in zip(frames, generated, masks):
+                if gen.size != (bw, bh):
+                    gen = gen.resize((bw, bh), Image.Resampling.LANCZOS)
                 frame = frame.copy()
                 frame.paste(gen, box[:2], mask.crop(box))
                 edited_frames.append(frame)
@@ -357,9 +405,9 @@ class Wan21VACERunner:
     ) -> List[Image.Image]:
         import torch  # type: ignore
 
-        # Free LM Studio VRAM (~15 GB) before running 14B VACE GGUF!
-        ensure_vram_for_wan21(required_free_mb=12500)
+        # Free LM Studio VRAM before loading Wan VACE!
         hub_repo = self.detect_hub_repo_id()
+        ensure_vram_for_wan21(required_free_mb=12500 if self._is_14b else 11500)
 
         torch.cuda.empty_cache()
         if self.is_gguf_file():

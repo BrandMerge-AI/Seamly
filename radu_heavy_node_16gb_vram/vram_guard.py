@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 from typing import Dict
 
 
@@ -129,6 +130,7 @@ def ensure_vram_for_wan21(required_free_mb: int = 9200) -> Dict[str, int]:
             "Offloading LM Studio models..."
         )
         unload_lm_studio_models()
+        time.sleep(1.5)  # allow WDDM/CUDA driver to release LM Studio's pages
         try:
             import torch  # type: ignore
             if torch.cuda.is_available():

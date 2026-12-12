@@ -644,7 +644,7 @@ def accept_proposal(proposal_id: int, s: Session = Depends(get_session)):
         project_id=proj.id,
         sender_role=SenderRole.BRAND,
         sender_user_id=p.brand_id,
-        content=f"Collaboration started (${p.proposed_rate_usd}). Upload your source video (<=40s, up to 4K) to begin AI review.",
+        content=f"Collaboration started (${p.proposed_rate_usd}). Upload your source video (any length, up to 4K) to begin AI review.",
     ))
     p.status = ProposalStatus.ACCEPTED
     p.project_id = proj.id
