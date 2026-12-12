@@ -19,7 +19,7 @@ const COPY = {
       { icon: ShieldCheck, t: 'Audit de brand-safety', d: 'Verificăm marcajele și contextul înainte să publici, ca să nu refaci nimic.' },
       { icon: Wand2, t: 'Produsul stă pe loc', d: 'Urmărire cadru cu cadru și ocluzie corectă când treci prin fața lui.' },
     ],
-    proof: ['Plasare aprobată', 'AeroSound pe birou', 'Potrivire 94% · acum 2 min'],
+    proof: ['Plasare aprobată', 'Coca-Cola pe plajă', 'Potrivire 94% · acum 2 min'],
     loginTitle: 'Bine ai revenit',
     contTitle: 'Creează cont de creator',
     loginSub: 'Intră în contul de creator ca să-ți vezi campaniile și plasările AI.',
@@ -235,7 +235,7 @@ export const LoginPage: React.FC = () => {
                   {mode === 'cont' ? 'Autentifică-te' : 'Creează unul gratuit'}
                 </button>
               </p>
-              <p className="text-xs text-center text-[var(--dim)]">Conturi demo, parola <span className="font-mono">seamly123</span>: <span className="font-mono">brand@pepsi.demo</span> (brand), <span className="font-mono">elena@creator.demo</span> (creator).</p>
+              <p className="text-xs text-center text-[var(--dim)]">Conturi demo, parola <span className="font-mono">seamly123</span>: <span className="font-mono">brand@beachplease.demo</span> (Beach, Please!), <span className="font-mono">elena@creator.demo</span> (creator).</p>
             </div>
           </section>
         </div>

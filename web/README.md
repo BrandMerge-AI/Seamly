@@ -28,7 +28,8 @@ npx vitest run     # 13 tests
   `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8002`
   (other address: `VITE_API_URL`). Login, signup, profile edits (`PATCH /auth/me`) and logout all go through it;
   the token and user are kept in localStorage (`seamly_token`, `seamly_session`) and re-checked with `/auth/me`
-  on every page load. Seeded demo accounts use password `seamly123`, e.g. `brand@pepsi.demo`, `elena@creator.demo`
+  on every page load. Seeded demo accounts use password `seamly123`: `brand@beachplease.demo` (Beach, Please!, the
+  presentation account; `app/seed.py` adds it to existing databases too), `brand@pepsi.demo`, `elena@creator.demo`
   (`GET /auth/demo-accounts`). The API calls creators `partner`. If the API is down the form says so.
 
 ## Layout

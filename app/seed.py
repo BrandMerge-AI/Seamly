@@ -42,12 +42,36 @@ def _backfill_brand_profiles(s: Session):
             preferred_platforms=["instagram", "tiktok"],
             social_links={"website": "https://aura-athletics.example.com"},
         ),
+        "brand@beachplease.demo": dict(
+            company_name="Beach, Please! Festival", industry="Festival de muzică", headquarters="Costinești, RO",
+            company_size="51-200", typical_budget_usd=2000, is_verified=True,
+            default_brand_guidelines="Logo-ul și brățara festivalului vizibile natural; fără alcool în cadru pentru creatorii minori.",
+            target_niches=["Lifestyle & Travel", "Music & Festivals"],
+            preferred_platforms=["instagram", "tiktok", "youtube"],
+            social_links={"website": "https://beach-please.ro"},
+        ),
     }
     for u in s.exec(select(User).where(User.role == SenderRole.BRAND)).all():
         if not s.exec(select(BrandProfile).where(BrandProfile.user_id == u.id)).first():
             defaults = meta.get(u.email, dict(company_name=u.handle_or_company or u.display_name))
             s.add(BrandProfile(user_id=u.id, **defaults))
     s.commit()
+
+
+def _ensure_festival_brand(s: Session, pw_hash: str):
+    """The Beach, Please! presentation account, added to databases seeded before it existed."""
+    if s.exec(select(User).where(User.email == FESTIVAL_BRAND[0])).first():
+        return
+    email, name, company, bio, site = FESTIVAL_BRAND
+    s.add(User(email=email, password_hash=pw_hash, role=SenderRole.BRAND,
+               display_name=name, handle_or_company=company, bio=bio, website=site))
+    s.commit()
+
+
+FESTIVAL_BRAND = ("brand@beachplease.demo", "Beach, Please! Festival", "Beach, Please! Festival",
+                  "Cel mai mare festival de hip-hop din Europa, pe plaja din Costinești. Căutăm creatori care "
+                  "filmează culise, concerte și roadtrip-uri, pentru noi și pentru sponsorii festivalului.",
+                  "https://beach-please.ro")
 
 
 def _ensure_demo_assets():
@@ -91,6 +115,7 @@ def seed_demo_data():
     _ensure_demo_assets()
     with Session(engine) as s:
         if s.exec(select(User).limit(1)).first() is not None:
+            _ensure_festival_brand(s, hash_password(DEMO_PASSWORD))
             _backfill_brand_profiles(s)
             return
 
@@ -107,6 +132,7 @@ def seed_demo_data():
             ("brand@aura.demo", "Aura Athletics", "Aura Athletics",
              "Performance activewear and hydration gear collaborating with fitness creators.",
              "https://aura-athletics.example.com"),
+            FESTIVAL_BRAND,
         ]
         brands: list[User] = []
         for email, name, company, bio, site in brands_spec:

@@ -269,12 +269,14 @@ export const Audience: React.FC = () => {
 /* ---------- Campanii ---------- */
 const camps = [
   ['BP', 'Beach, Please! Festival', 'Mainstage Reels & culise pe plajă', ['Instagram', 'TikTok'], 'Plasare: brățară & merch', '09 Iul', 'linear-gradient(135deg,#e7239c,#ff8a00)'],
-  ['AS', 'AeroSound Audio', 'Review căști noise-cancelling', ['TikTok', 'YouTube'], 'Plasare: birou', '02 Iul', 'linear-gradient(135deg,#23e76e,#0ea5e9)'],
-  ['GB', 'GlowBotanica Lab', 'Rutina de dimineață, lumină naturală', ['Instagram'], 'Plasare: raft baie', '18 Iun', 'linear-gradient(135deg,#f59e0b,#e7239c)'],
+  ['CC', 'Coca-Cola', 'Refresh pe plajă, în fața scenei', ['Instagram', 'TikTok'], 'Plasare: sticlă în mână', '07 Iul', 'linear-gradient(135deg,#e41e26,#ff8a00)'],
+  ['OP', 'OPPO', 'Review cameră de telefon la festival', ['TikTok', 'YouTube'], 'Plasare: birou', '02 Iul', 'linear-gradient(135deg,#23e76e,#0ea5e9)'],
+  ['ES', 'Essence', 'Rutina de pregătire pentru festival', ['Instagram'], 'Plasare: raft baie', '18 Iun', 'linear-gradient(135deg,#f59e0b,#e7239c)'],
   ['GR', 'Global Records', 'Culise de lansare & sesiuni de studio', ['TikTok', 'Instagram'], 'Plasare: logo pe haine', '14 Aug', 'linear-gradient(135deg,#8e2de2,#4a00e0)'],
   ['VP', 'Vidra Productions', 'Aftermovie & cadre de pe scenă', ['YouTube', 'Instagram'], 'Plasare: ecran scenă', '05 Sep', 'linear-gradient(135deg,#00c6ff,#0072ff)'],
   ['SE', 'Selly', 'Vlog Beach, Please! din culise', ['YouTube', 'TikTok'], 'Plasare: merch festival', '20 Iul', 'linear-gradient(135deg,#ffd200,#e7239c)'],
-  ['BB', 'BistroBox Urban', 'Unboxing kit artizanal în 15 minute', ['TikTok'], 'Plasare: blat bucătărie', '10 Iul', 'linear-gradient(135deg,#ff512f,#dd2476)'],
+  ['LI', 'Lidl', 'Picnic în camping, gustări pentru festival', ['YouTube', 'Instagram'], 'Plasare: masă camping', '05 Iul', 'linear-gradient(135deg,#0050aa,#ffd200)'],
+  ['EM', 'eMAG', 'Unboxing gadgeturi pentru festival', ['YouTube', 'TikTok'], 'Plasare: setup', '01 Aug', 'linear-gradient(135deg,#0066ff,#e7239c)'],
 ] as const;
 
 export const Campaigns: React.FC = () => {

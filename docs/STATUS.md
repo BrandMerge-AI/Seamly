@@ -100,3 +100,8 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
   right password logs in, session survives reload, profile save persists, logout, new account, duplicate email (409),
   deleted account's token logs the user out.
 - Known limit: brands have no niche field in the API, so a brand's niche edit is kept only in the browser.
+- Presentation account `brand@beachplease.demo` / `seamly123` (Beach, Please! Festival), seeded by `app/seed.py`
+  (`_ensure_festival_brand`, also added to databases seeded earlier).
+- Site examples (discover campaigns, home campaign rail, profile history, login proof) use Beach, Please!'s real
+  sponsors from beach-please.ro/partners: Coca-Cola, Lidl, eMAG, OPPO, Essence, Takis, Fashion Days, Orange, Old Spice.
+  Alcohol sponsors (Ursus, Jägermeister) left out on purpose: creator content, brand safety.

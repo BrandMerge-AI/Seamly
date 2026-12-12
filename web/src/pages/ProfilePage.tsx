@@ -17,9 +17,9 @@ const PORTFOLIO = [
 ];
 
 const PAST = [
-  { brand: 'AeroSound Audio', what: 'Căști pe birou · 3 clipuri', status: 'Publicat', safety: 'Brand-safe' },
+  { brand: 'OPPO', what: 'Telefon pe birou · 3 clipuri', status: 'Publicat', safety: 'Brand-safe' },
   { brand: 'Beach, Please! Festival', what: 'Brățară & logo pe tricou · 2 clipuri', status: 'Publicat', safety: 'Brand-safe' },
-  { brand: 'GlowBotanica Lab', what: 'Ser pe raft · 1 clip', status: 'În aprobare', safety: 'Audit în curs' },
+  { brand: 'Coca-Cola', what: 'Sticlă în mână · 1 clip', status: 'În aprobare', safety: 'Audit în curs' },
 ];
 
 const ProfileForm: React.FC<{ user: SessionUser; onSave: (p: Partial<SessionUser>) => Promise<void> }> = ({ user, onSave }) => {
@@ -120,7 +120,7 @@ export const ProfilePage: React.FC = () => {
         <section className="container-x pt-28 pb-20 flex flex-col gap-8">
           <header className="flex flex-col gap-2">
             <p className="eyebrow">Profilul tău</p>
-            <h1 className="text-3xl sm:text-4xl font-black tracking-tight">Salut, <span className="grad-text">{user.name.split(' ')[0]}</span></h1>
+            <h1 className="text-3xl sm:text-4xl font-black tracking-tight">Salut, <span className="grad-text">{user.role === 'brand' ? user.company || user.name : user.name.split(' ')[0]}</span></h1>
           </header>
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,380px)_1fr] items-start">
