@@ -52,23 +52,42 @@ def _lms_bin() -> str:
     return lms_bin or ""
 
 
-def load_lm_studio_model_on_gpu(model_id: str, context_length: int = 16384) -> bool:
+def load_lm_studio_model_on_gpu(
+    model_id: str,
+    context_length: int = 16384,
+    base_url: str = "http://127.0.0.1:1234",
+) -> bool:
     """Load one model fully on the GPU with a bounded context.
 
     LM Studio's JIT defaults loaded qwen3-vl-8b with a 131k context and pushed it onto the CPU,
     which made a single planning call exceed 4 minutes. Everything else is unloaded first so
-    two models never share the 16 GB.
+    two models never share the 16 GB. Falls back to LM Studio's REST `/api/v1/models/load`
+    when `lms.exe` is unavailable or cannot attach to the running GUI app.
     """
     lms_bin = _lms_bin()
-    if not lms_bin:
-        return False
+    if lms_bin:
+        try:
+            subprocess.run([lms_bin, "unload", "--all"], capture_output=True, text=True, timeout=60)
+            proc = subprocess.run(
+                [lms_bin, "load", model_id, "--gpu", "max", "-c", str(context_length), "-y"],
+                capture_output=True, text=True, timeout=300,
+            )
+            if proc.returncode == 0:
+                return True
+        except Exception:
+            pass
+
     try:
-        subprocess.run([lms_bin, "unload", "--all"], capture_output=True, text=True, timeout=60)
-        proc = subprocess.run(
-            [lms_bin, "load", model_id, "--gpu", "max", "-c", str(context_length), "-y"],
-            capture_output=True, text=True, timeout=300,
+        import requests  # type: ignore
+
+        sess = requests.Session()
+        sess.trust_env = False
+        r = sess.post(
+            f"{base_url.rstrip('/')}/api/v1/models/load",
+            json={"model": model_id, "context_length": int(context_length)},
+            timeout=120,
         )
-        return proc.returncode == 0
+        return r.status_code == 200
     except Exception:
         return False
 

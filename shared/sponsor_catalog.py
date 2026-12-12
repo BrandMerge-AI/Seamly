@@ -113,6 +113,29 @@ class SponsorCatalog:
                 target_segments=["balanced_general", "male_dominant", "female_dominant"],
                 interest_tags=["podcast", "tech", "creator", "talk", "lifestyle", "beverage"],
                 reference_image_path=str(can_img),
+                real_height_cm=12.0,
+            )
+        )
+
+        # 3b. Outdoor / Street / Cafe -> 25 cl Glass Bottle (3D Surface Object, 20 cm tall)
+        bottle_img = self._render_bottle_png("classic_cola_25cl_bottle.png")
+        self.register(
+            SponsorAsset(
+                sponsor_id="classic_cola_25cl",
+                brand_name="Classic Cola 25cl",
+                campaign_title="25 cl Glass Bottle Surface Placement",
+                category="beverage",
+                placement_mode="surface_object",
+                prefer_pipeline="wan21_vace_3d",
+                default_prompt=(
+                    "A 25 cl glass cola bottle standing naturally upright on a near flat ledge or table "
+                    "surface, matching ambient daylight and casting a crisp contact shadow, photorealistic 4k."
+                ),
+                grounding_target_hint="a near flat stone ledge, parapet, table, or counter surface",
+                target_segments=["balanced_general", "male_dominant", "female_dominant"],
+                interest_tags=["street", "outdoor", "campus", "bottle", "cafe"],
+                reference_image_path=str(bottle_img),
+                real_height_cm=20.0,
             )
         )
 
@@ -179,6 +202,24 @@ class SponsorCatalog:
         im.save(out, format="PNG")
         return out
 
+    def _render_bottle_png(self, filename: str) -> Path:
+        out = self.assets_dir / filename
+        if out.exists():
+            return out
+        im = Image.new("RGBA", (180, 420), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        # Cap and neck
+        d.rectangle([76, 18, 104, 34], fill=(205, 32, 38, 255))
+        d.polygon([(78, 34), (102, 34), (118, 145), (62, 145)], fill=(52, 24, 14, 245))
+        # Bottle body
+        d.rounded_rectangle([54, 140, 126, 396], radius=18, fill=(44, 18, 10, 250), outline=(95, 55, 35, 255), width=2)
+        # Red label band
+        d.rectangle([56, 200, 124, 270], fill=(205, 24, 32, 255))
+        font = ImageFont.load_default()
+        d.text((70, 228), "COLA", fill=(255, 255, 255, 255), font=font)
+        im.save(out, format="PNG")
+        return out
+
     def register(self, sponsor: SponsorAsset) -> SponsorAsset:
         self._sponsors[sponsor.sponsor_id] = sponsor
         return sponsor
@@ -196,6 +237,7 @@ class SponsorCatalog:
         custom_brand_request: str = "",
         custom_brand_name: str = "",
         custom_image_path: str = "",
+        custom_real_height_cm: Optional[float] = None,
     ) -> Tuple[SponsorAsset, str]:
         """
         Resolve which sponsor & visual prompt to apply:
@@ -205,6 +247,7 @@ class SponsorCatalog:
         """
         if custom_brand_request and not explicit_sponsor_id:
             low = custom_brand_request.lower()
+            real_h = custom_real_height_cm
             if any(w in low for w in ("shirt", "logo", "screen", "banner", "billboard", "poster")):
                 mode = "apparel_logo" if "shirt" in low else "flat_signage"
                 pipe = "cotracker_2d_fast" if mode == "flat_signage" else "wan21_vace_3d"
@@ -216,7 +259,16 @@ class SponsorCatalog:
             else:
                 mode = "surface_object"
                 pipe = "wan21_vace_3d"
-                hint = "wooden desk or table surface"
+                hint = "wooden desk, table, or flat ledge surface"
+                if real_h is None:
+                    if "bottle" in low:
+                        real_h = 20.0
+                    elif "can" in low:
+                        real_h = 12.0
+                    elif any(w in low for w in ("cup", "mug", "glass")):
+                        real_h = 10.0
+                    else:
+                        real_h = 15.0
 
             asset = SponsorAsset(
                 sponsor_id="custom_brand_request",
@@ -228,6 +280,7 @@ class SponsorCatalog:
                 default_prompt=custom_brand_request,
                 grounding_target_hint=hint,
                 reference_image_path=custom_image_path,
+                real_height_cm=real_h,
             )
             return asset, f"Custom brand brief provided directly ('{custom_brand_request}')."
 

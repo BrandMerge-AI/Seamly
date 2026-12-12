@@ -72,6 +72,7 @@ from adspot_finder import (
     render_vace_mask_and_preview,
     sample_visual_timeline,
 )
+from radu_heavy_node_16gb_vram.vlm_director import sample_candidate_frames
 from raul_gateway_8gb.masking_sam2 import GroundedSAM2Masker
 from raul_gateway_8gb.tracking_cotracker import CoTracker3PlanarSwapper
 from raul_gateway_8gb.upscale_compositor import DifferentialUpscaleCompositor
@@ -272,6 +273,9 @@ class GatewayOrchestrator:
                 custom_brand_request=str(req.get("brand_request", "")),
                 custom_brand_name=str(req.get("brand_name", "")),
                 custom_image_path=custom_img,
+                custom_real_height_cm=(
+                    float(req["real_height_cm"]) if req.get("real_height_cm") is not None else None
+                ),
             )
             with self._lock:
                 self._jobs[job_id]["sponsor_matched"] = dataclasses.asdict(sponsor)
@@ -299,6 +303,23 @@ class GatewayOrchestrator:
             key_t = (best_scene.start_sec + best_scene.end_sec) / 2 if best_scene else meta.duration / 2
             key_frame = extract_single_frame(ffmpeg_bin, video_path, key_t, j_dir / "key_frame.jpg")
 
+            candidate_frames_payload: List[Dict[str, Any]] = []
+            if sponsor.placement_mode == "surface_object":
+                sampled = sample_candidate_frames(
+                    video_path=video_path,
+                    out_dir=j_dir / "candidate_frames",
+                    cuts=cuts,
+                    max_candidates=16,
+                )
+                for cf in sampled:
+                    candidate_frames_payload.append(
+                        {
+                            "frame_index": int(cf["frame_index"]),
+                            "time_sec": float(cf["time_sec"]),
+                            "jpeg_b64": base64.b64encode(Path(cf["path"]).read_bytes()).decode("ascii"),
+                        }
+                    )
+
             # 3. Call Your 16 GB Heavy Node for VLM Compliance + Edit Plan JSON (~250 KB payload!)
             self._emit_progress(
                 job_id, "vlm_compliance_and_planning", 32,
@@ -316,6 +337,7 @@ class GatewayOrchestrator:
                 "storyboard_jpeg_b64": sb_b64,
                 "key_frame_jpeg_b64": base64.b64encode(key_frame.read_bytes()).decode("ascii"),
                 "key_frame_time_sec": round(key_t, 2),
+                "candidate_frames": candidate_frames_payload,
             }
             r_plan = self.http.post(f"{self.heavy_node_url}/v1/plan_and_comply", json=plan_payload, timeout=240)
             r_plan.raise_for_status()

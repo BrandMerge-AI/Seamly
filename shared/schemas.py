@@ -48,6 +48,30 @@ class SponsorAsset:
     interest_tags: List[str] = field(default_factory=list)
     reference_image_path: str = ""      # PNG logo or product/storefront reference image
     disallowed_content: List[str] = field(default_factory=lambda: ["competitor_logo", "explicit_violence"])
+    real_height_cm: Optional[float] = None  # Physical product height in cm (e.g. 20.0 for a 25 cl glass bottle)
+
+
+@dataclass
+class SizeReference:
+    """Visible scene object at the placement depth used to derive pixel-to-cm scale."""
+    name: str                           # e.g. "red gated doorway beside ledge", "stair risers (4 steps)"
+    real_height_cm: float               # known physical height in cm (door ~205, stair riser ~16.5, window ~100)
+    measured_px: float                  # vertical pixel span measured on the key frame
+    bbox_norm: List[float] = field(default_factory=list)  # [x1, y1, x2, y2] in 0.0..1.0 on the key frame
+    px_per_cm: float = 0.0              # measured_px / real_height_cm
+
+
+@dataclass
+class SurfacePlacement:
+    """Physical placement on a horizontal surface for `surface_object` sponsors."""
+    key_frame_index: int                # 0-based frame index where surface is clearly visible & unobstructed
+    key_frame_time_sec: float           # timestamp (sec) corresponding to key_frame_index
+    base_xy: List[float]                # [x_px, y_px] in native video pixels ON TOP of the surface
+    height_px: float                    # product's true height in pixels at base_xy
+    product_real_height_cm: float       # product's real-world height in cm (from SponsorAsset.real_height_cm)
+    surface_description: str            # e.g. "near stone ledge beside the stairwell"
+    size_references: List[SizeReference] = field(default_factory=list)
+    scale_reasoning: str = ""
 
 
 @dataclass
@@ -100,6 +124,7 @@ class EditPlanJSON:
     vace_negative_prompt: str
     editorial_reasoning: str
     chunks_30s: List[MacroChunk30s] = field(default_factory=list)
+    surface_placement: Optional[SurfacePlacement] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return dataclasses.asdict(self)

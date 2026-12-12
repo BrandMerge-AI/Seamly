@@ -87,6 +87,20 @@ class HeavyNodeService:
             key_path = self.work_dir / f"{job_id}_key_frame.jpg"
             key_path.write_bytes(base64.b64decode(body["key_frame_jpeg_b64"]))
 
+        cand_frames = []
+        for idx, cf in enumerate(body.get("candidate_frames") or []):
+            if cf.get("jpeg_b64"):
+                f_idx = int(cf.get("frame_index", idx))
+                cf_path = self.work_dir / f"{job_id}_cand_{idx:02d}_f{f_idx}.jpg"
+                cf_path.write_bytes(base64.b64decode(cf["jpeg_b64"]))
+                cand_frames.append(
+                    {
+                        "frame_index": f_idx,
+                        "time_sec": float(cf.get("time_sec", 0.0)),
+                        "path": cf_path,
+                    }
+                )
+
         plan = self.director.plan_and_check_compliance(
             job_id=job_id,
             video_summary=body["video_summary"],
@@ -99,6 +113,8 @@ class HeavyNodeService:
             storyboard_temp_path=sb_path,
             key_frame_path=key_path,
             key_frame_time_sec=body.get("key_frame_time_sec"),
+            candidate_frames=cand_frames or None,
+            video_path=body.get("video_path"),
         )
         return plan.to_dict()
 

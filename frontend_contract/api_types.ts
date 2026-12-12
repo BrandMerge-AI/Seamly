@@ -30,6 +30,8 @@ export interface SponsorAsset {
   target_segments: string[];
   interest_tags: string[];
   reference_image_path?: string;
+  /** Physical product height in cm (used to derive true pixel height for surface_object placements) */
+  real_height_cm?: number | null;
 }
 
 export interface CreateJobRequest {
@@ -99,6 +101,25 @@ export interface FinalQAReport {
   recommended_action: "deliver" | "fallback_2d_overlay" | "retry_higher_guidance" | "manual_review";
 }
 
+export interface SizeReference {
+  name: string;
+  real_height_cm: number;
+  measured_px: number;
+  bbox_norm: number[];
+  px_per_cm: number;
+}
+
+export interface SurfacePlacement {
+  key_frame_index: number;
+  key_frame_time_sec: number;
+  base_xy: [number, number];
+  height_px: number;
+  product_real_height_cm: number;
+  surface_description: string;
+  size_references: SizeReference[];
+  scale_reasoning: string;
+}
+
 export interface JobStatusResponse {
   job_id: string;
   status: "queued" | "running" | "completed" | "failed";
@@ -118,6 +139,7 @@ export interface JobStatusResponse {
     vace_inpaint_prompt: string;
     editorial_reasoning: string;
     compliance: ComplianceReport;
+    surface_placement?: SurfacePlacement | null;
     chunks_30s: Array<{
       chunk_id: string;
       chunk_index: number;
