@@ -56,6 +56,12 @@ Gateway (:8000) → heavy node (:8001) → LM Studio, on one laptop over localho
   and grain. ~13 fps on the laptop CPU. Tested on the user's real clip (`VID-20261207-WA0026.mp4`, 576×1024, 30 fps,
   18 cuts): holds in the 4.0–6.6 s shot; fails in the 0–4 s shot (whip-pan at the start, then locks onto the person).
   Not wired into the gateway routing yet; nothing occludes the product (no person mask).
+- **2D photo → 3D product** (`tools/lathe_turntable.py`, OpenCV only, ~17 s for a 5 s 720×1280 clip on CPU): a round
+  product (bottle, can) is a body of revolution, so its outline per row is spun into a 3D lathe and the photo wrapped
+  on — logo pixel-exact. Baked lighting is estimated per angle, divided out and re-applied fixed to the camera; the
+  front/back seam is cross-faded. Tested on a Coca-Cola glass bottle photo (335×597). Limits: back repeats the front
+  print; soft double label at the 90° side view; glass is texture, no refraction; slight wobble at the base edge.
+  Not yet used by `object_compositor.py` (which pastes the flat image).
 - **14B GGUF never ran.** Only its 10 GB transformer is on disk (`D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\`);
   VAE + text encoder missing (`prefetch_offline_weights.py`). Expect several times slower than 1.3B.
 - Gateway accepts any local `video_path` from the UI and serves it back. Fine on a private LAN, not on the internet.
