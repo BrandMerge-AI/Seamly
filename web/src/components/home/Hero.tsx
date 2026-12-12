@@ -133,10 +133,10 @@ export const Hero: React.FC = () => {
 
         <Float px={px} py={py} d={22} delay={1.8} bob="-5s" className="bottom-[2%] left-[4%]">
           <div className={`${card} flex items-center gap-3 py-3 pl-3 pr-5`}>
-            <span className="mono-av">SP</span>
+            <span className="mono-av">BP</span>
             <div>
               <small className="block text-xs text-[var(--muted)]">Brief nou potrivit</small>
-              <strong className="block text-[15px] leading-snug">Summer Pulse Festival</strong>
+              <strong className="block text-[15px] leading-snug">Beach, Please! Festival</strong>
               <small className="block text-xs text-[var(--muted)]">Tech &amp; Music · 96% potrivire</small>
             </div>
           </div>

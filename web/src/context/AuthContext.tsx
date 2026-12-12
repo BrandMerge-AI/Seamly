@@ -38,7 +38,7 @@ interface AuthContextValue {
 const SESSION_KEY = 'seamly_session';
 const PROFILES_KEY = 'seamly_profiles_db';
 
-const DEMO_USER: SessionUser = { id: 'usr_1', name: 'Emilia', role: 'brand', company: 'Summer Pulse Festival', handle: '@summerpulse', zone: 'RO', niche: 'Muzică & Festivaluri', bio: 'Festival de muzică din România. Căutăm creatori care filmează culise, concerte și roadtrip-uri.' };
+const DEMO_USER: SessionUser = { id: 'usr_1', name: 'Emilia', role: 'brand', company: 'Beach, Please! Festival', handle: '@beachplease', zone: 'RO', niche: 'Muzică & Festivaluri', bio: 'Festivalul de pe plaja din Costinești, alături de Selly, Global Records și Vidra Productions. Căutăm creatori care filmează culise, concerte și roadtrip-uri.' };
 
 const read = <T,>(key: string, fallback: T): T => {
   try {

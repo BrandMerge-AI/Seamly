@@ -18,7 +18,7 @@ const PORTFOLIO = [
 
 const PAST = [
   { brand: 'AeroSound Audio', what: 'Căști pe birou · 3 clipuri', status: 'Publicat', safety: 'Brand-safe' },
-  { brand: 'Summer Pulse Festival', what: 'Logo pe tricou · 2 clipuri', status: 'Publicat', safety: 'Brand-safe' },
+  { brand: 'Beach, Please! Festival', what: 'Brățară & logo pe tricou · 2 clipuri', status: 'Publicat', safety: 'Brand-safe' },
   { brand: 'GlowBotanica Lab', what: 'Ser pe raft · 1 clip', status: 'În aprobare', safety: 'Audit în curs' },
 ];
 

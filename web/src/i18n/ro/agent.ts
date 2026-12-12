@@ -35,13 +35,13 @@ export const agentStrings = {
   promptsBrand: [
     'Pune o sticlă de Coca-Cola pe pervazul din video',
     'Logo pe tricoul creatorului',
-    'Brief pentru un festival de muzică',
+    'Brief pentru festivalul Beach, Please!',
     'Plasează produsul pe masă, fără alcool în cadru',
   ],
   promptsCreator: [
     'Ce suprafețe din clipul meu pot primi un produs?',
     'Accept doar produse pe birou, fără cadre cu fața mea acoperită',
-    'Brief pentru un festival de muzică',
+    'Brief pentru festivalul Beach, Please!',
     'Ce reguli de brand safety pot cere?',
   ],
   errors: {

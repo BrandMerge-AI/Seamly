@@ -56,7 +56,7 @@ export function extractPlacementBrief(
   const audience = find(userText, AUDIENCE_RE);
   const marker = materials.timeMarkers[0];
   const timing = marker ? [marker.label, marker.notes].filter(Boolean).join(' — ') : find(userText, TIMING_RE);
-  const isFestival = /festival/i.test(userText);
+  const isFestival = /festival|beach,?\s*please/i.test(userText);
 
   const missing = (
     [

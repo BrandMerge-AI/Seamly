@@ -39,7 +39,7 @@ const COPY = {
       { icon: ShieldCheck, t: 'Audit AI de conformitate', d: 'Marcaje #ad, mențiuni și cerințe din brief verificate automat.' },
       { icon: Wand2, t: 'Fără editor, fără refilmare', d: 'Încarci produsul, alegi clipul, Studio face restul.' },
     ],
-    proof: ['Campanie activă', '12 creatori', 'Electric Horizon Tour · 38 plasări AI'],
+    proof: ['Campanie activă', '12 creatori', 'Beach, Please! · 38 plasări AI'],
     loginTitle: 'Autentificare firmă / brand',
     contTitle: 'Creează cont de firmă / brand',
     loginSub: 'Intră în contul brandului pentru a descoperi creatori și a lansa plasări.',
@@ -172,7 +172,7 @@ export const LoginPage: React.FC = () => {
                   )}
                   {mode === 'cont' && role === 'brand' && (
                     <motion.div key="company" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden -m-1 p-1">
-                      <Field id="auth-company" label="Nume companie / brand / festival" icon={<Building2 />} autoComplete="organization" placeholder="ex. Electric Pulse Festival" value={values.company} onChange={e => update('company', e.target.value)} error={errors.company} />
+                      <Field id="auth-company" label="Nume companie / brand / festival" icon={<Building2 />} autoComplete="organization" placeholder="ex. Beach, Please! Festival" value={values.company} onChange={e => update('company', e.target.value)} error={errors.company} />
                     </motion.div>
                   )}
                 </AnimatePresence>

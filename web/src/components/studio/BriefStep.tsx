@@ -165,7 +165,7 @@ export const BriefStep: React.FC<{
             <div className="grid gap-4 pt-6 sm:grid-cols-2">
               <div>
                 <label htmlFor="venue" className="mb-1.5 block text-sm font-semibold">Eveniment / locație</label>
-                <input id="venue" className="input" value={brief.venue} onChange={(e) => set({ venue: e.target.value })} placeholder="ex. Untold – Main Stage" />
+                <input id="venue" className="input" value={brief.venue} onChange={(e) => set({ venue: e.target.value })} placeholder="ex. Beach, Please! – Main Stage" />
               </div>
               <div>
                 <label htmlFor="city" className="mb-1.5 block text-sm font-semibold">Oraș</label>

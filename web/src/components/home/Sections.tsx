@@ -127,7 +127,7 @@ export const Features: React.FC = () => (
       </Tile>
       <Tile className="md:col-span-2" Icon={MessageSquare} title="Comunicare directă" text="Brandul și creatorul vorbesc direct, în contextul brief-ului." delay={0.1}>
         <Stagger as="div" className="grid gap-2 text-sm">
-          <motion.p variants={item} className="max-w-[88%] rounded-2xl rounded-bl-md bg-white/[.06] px-3.5 py-2.5"><small className="block text-xs text-[var(--muted)]">Summer Pulse Festival</small>Putem pune produsul în clipul din backstage?</motion.p>
+          <motion.p variants={item} className="max-w-[88%] rounded-2xl rounded-bl-md bg-white/[.06] px-3.5 py-2.5"><small className="block text-xs text-[var(--muted)]">Beach, Please!</small>Putem pune brățara festivalului în clipul din backstage?</motion.p>
           <motion.p variants={item} className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-[var(--pink)]/20 px-3.5 py-2.5"><small className="block text-xs text-[var(--muted)]">Tu</small>Da, fără refilmare. Trimit varianta azi.</motion.p>
         </Stagger>
       </Tile>
@@ -165,7 +165,7 @@ const audiences = [
       av: 'ȘM', name: 'Ștefan Munteanu', sub: '@stefan.tech · Tech & Music', pill: 'Profil conectat',
       kpis: [['42K', 'Urmăritori'], ['7.9%', 'Engagement'], ['18', 'Campanii']],
       list: 'Brief-uri potrivite',
-      rows: [['SP', 'Summer Pulse Festival', 'Reel + 3 Stories', '96% potrivire', true], ['AS', 'AeroSound Audio', 'Review TikTok', '91% potrivire', true]],
+      rows: [['BP', 'Beach, Please! Festival', 'Reel + 3 Stories', '96% potrivire', true], ['GR', 'Global Records', 'Culise lansare · TikTok', '91% potrivire', true]],
     },
   },
   {
@@ -178,10 +178,10 @@ const audiences = [
     ] as const,
     cta: ['Încearcă Studio', '/studio'],
     card: {
-      av: 'EH', name: 'Electric Horizon Tour', sub: 'Campanie · Cluj-Napoca & Berlin', pill: 'Activă',
+      av: 'BP', name: 'Beach, Please! Festival', sub: 'Campanie · Costinești · cu Selly, Global Records & Vidra Productions', pill: 'Activă',
       kpis: [['12', 'Creatori'], ['1.2M', 'Vizualizări'], ['4', 'Țări']],
       list: 'Clipuri integrate',
-      rows: [['LW', 'Lukas Weber', 'Reel · DE', 'Aprobat', true], ['EV', 'Elena Varga', 'TikTok · RO', 'În QA', false]],
+      rows: [['SE', 'Selly', 'Vlog culise · YouTube', 'Aprobat', true], ['EV', 'Elena Varga', 'TikTok · RO', 'În QA', false]],
     },
   },
 ];
@@ -268,11 +268,12 @@ export const Audience: React.FC = () => {
 
 /* ---------- Campanii ---------- */
 const camps = [
-  ['SP', 'Summer Pulse Festival', 'Mainstage Reels & culise VIP', ['Instagram', 'TikTok'], 'Plasare: bar backstage', '24 Iul', 'linear-gradient(135deg,#e7239c,#9b6ce6)'],
+  ['BP', 'Beach, Please! Festival', 'Mainstage Reels & culise pe plajă', ['Instagram', 'TikTok'], 'Plasare: brățară & merch', '09 Iul', 'linear-gradient(135deg,#e7239c,#ff8a00)'],
   ['AS', 'AeroSound Audio', 'Review căști noise-cancelling', ['TikTok', 'YouTube'], 'Plasare: birou', '02 Iul', 'linear-gradient(135deg,#23e76e,#0ea5e9)'],
   ['GB', 'GlowBotanica Lab', 'Rutina de dimineață, lumină naturală', ['Instagram'], 'Plasare: raft baie', '18 Iun', 'linear-gradient(135deg,#f59e0b,#e7239c)'],
-  ['EH', 'Electric Horizon Tour', 'Late night sets & crowd drops', ['TikTok', 'Instagram'], 'Plasare: masă DJ', '14 Aug', 'linear-gradient(135deg,#8e2de2,#4a00e0)'],
-  ['DS', 'Danube Sound Waves', 'Sunrise POV lângă Dunăre', ['Instagram'], 'Plasare: parapet', '05 Sep', 'linear-gradient(135deg,#00c6ff,#0072ff)'],
+  ['GR', 'Global Records', 'Culise de lansare & sesiuni de studio', ['TikTok', 'Instagram'], 'Plasare: logo pe haine', '14 Aug', 'linear-gradient(135deg,#8e2de2,#4a00e0)'],
+  ['VP', 'Vidra Productions', 'Aftermovie & cadre de pe scenă', ['YouTube', 'Instagram'], 'Plasare: ecran scenă', '05 Sep', 'linear-gradient(135deg,#00c6ff,#0072ff)'],
+  ['SE', 'Selly', 'Vlog Beach, Please! din culise', ['YouTube', 'TikTok'], 'Plasare: merch festival', '20 Iul', 'linear-gradient(135deg,#ffd200,#e7239c)'],
   ['BB', 'BistroBox Urban', 'Unboxing kit artizanal în 15 minute', ['TikTok'], 'Plasare: blat bucătărie', '10 Iul', 'linear-gradient(135deg,#ff512f,#dd2476)'],
 ] as const;
 
