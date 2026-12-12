@@ -75,11 +75,13 @@ def load_lm_studio_model_on_gpu(
         if offload == "max":
             attempts.append([])  # didn't fit fully: let LM Studio split it between GPU and CPU
         try:
-            subprocess.run([lms_bin, "unload", "--all"], capture_output=True, text=True, timeout=60)
+            subprocess.run([lms_bin, "unload", "--all"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=60)
             for gpu_args in attempts:
                 proc = subprocess.run(
                     [lms_bin, "load", model_id, *gpu_args, "-c", str(context_length), "-y"],
-                    capture_output=True, text=True, timeout=600,  # a 20 GB GGUF takes a while from disk
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=600,  # a 20 GB GGUF takes a while from disk
                 )
                 if proc.returncode == 0:
                     return True
@@ -114,6 +116,8 @@ def unload_lm_studio_models() -> bool:
             [lms_bin, "unload", "--all"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=20,
         )
         return proc.returncode == 0

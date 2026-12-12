@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Seamly Studio — Dynamic AI Video Brand Insertion & Creator Marketplace</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="brand-logo">S</div>
+      <div>
+        <div class="brand-title">Seamly AI Studio</div>
+        <div class="brand-sub">2-GPU Dynamic Brand Insertion &middot; Creator Marketplace</div>
+      </div>
+    </div>
+
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-view="studio">AI Video Studio</button>
+      <button class="nav-tab" data-view="creators">Creators &amp; Social API</button>
+      <button class="nav-tab" data-view="campaigns">Campaigns &amp; Deals</button>
+      <button class="nav-tab" data-view="overview">Cluster &amp; Analytics</button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="cluster-pill" id="clusterPill" title="Gateway RTX 4070 + Heavy Node RTX 3080 status">
+        <span class="dot" id="clusterDot"></span>
+        <span id="clusterText">Checking GPU Cluster...</span>
+      </div>
+      <select class="account-select" id="demoAccountSelect" title="1-Click Demo Role Switcher">
+        <option value="">Switch Demo Account...</option>
+      </select>
+      <span class="badge badge-in_review" id="activeRoleBadge">Guest</span>
+    </div>
+  </header>
+
+  <!-- VIEW 1: AI VIDEO STUDIO -->
+  <main id="view-studio" class="view active">
+    <div class="studio-grid">
+      <!-- Left: Projects -->
+      <aside class="studio-col studio-left">
+        <div class="section-hdr">
+          <span class="section-title">Workspaces</span>
+          <button class="btn btn-primary btn-sm" id="btnNewProject">+ New Project</button>
+        </div>
+        <div id="projectList"></div>
+      </aside>
+
+      <!-- Center: Video Canvas, Versions, Upload & Qwen3-VL Plan -->
+      <section class="studio-col studio-center">
+        <div class="version-bar">
+          <div>
+            <div style="font-weight:700;font-size:16px;" id="projTitleHdr">Select or Create a Project</div>
+            <div style="font-size:12px;color:var(--text-2);" id="projSubHdr">Upload creator footage up to 4K for AI compliance, ad-spot planning &amp; multi-tier brand insertion.</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="version-pills" id="versionPills"></div>
+            <button class="btn btn-sm" id="btnToggleCompare" style="display:none;">Compare Before / After</button>
+            <a class="btn btn-sm" id="btnDownloadVideo" href="#" download style="display:none;text-decoration:none;">Download MP4</a>
+          </div>
+        </div>
+
+        <!-- Video Stage -->
+        <div class="video-stage-card">
+          <div class="stage-toolbar">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-sm" id="btnDrawBox">Draw Placement Box: OFF</button>
+              <button class="btn btn-sm" id="btnUseAiSpot">Use AI Recommended Spot</button>
+              <span style="font-size:12px;color:var(--text-2);" id="proxyCoordReadout">720p Proxy Coords: Auto (AI Plan)</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <label class="btn btn-sm" style="cursor:pointer;">
+                Upload MP4 / MOV
+                <input type="file" id="videoUploadInput" accept="video/*" style="display:none;" />
+              </label>
+              <button class="btn btn-primary btn-sm" id="btnLoadDemoClip">1-Click Load Real Creator Clip</button>
+            </div>
+          </div>
+
+          <!-- Single Interactive Player -->
+          <div class="video-viewport" id="singlePlayerWrap">
+            <video id="studioVideo" controls playsinline></video>
+            <div class="bbox-overlay" id="bboxOverlay">
+              <div class="bbox-rect ai-spot" id="aiSpotRect" style="display:none;">
+                <span class="bbox-tag" id="aiSpotTag">Qwen3-VL Recommended Ad-Spot</span>
+              </div>
+              <div class="bbox-rect" id="userBoxRect" style="display:none;">
+                <span class="bbox-tag" id="userBoxTag">Target Placement</span>
+              </div>
+            </div>
+            <div id="emptyVideoHint" style="position:absolute;text-align:center;color:var(--text-2);padding:20px;pointer-events:none;">
+              <div style="font-size:15px;font-weight:600;color:var(--text-1);margin-bottom:4px;">No video uploaded in this project yet</div>
+              <div>Click <b>1-Click Load Real Creator Clip</b> or <b>Upload MP4 / MOV</b> above to run Qwen3-VL scene analysis.</div>
+            </div>
+          </div>
+
+          <!-- Side-by-Side Synced Diff Player -->
+          <div class="diff-grid" id="diffPlayerWrap">
+            <div class="diff-pane">
+              <span class="diff-label">BEFORE (v1 Original)</span>
+              <video id="diffVideoBefore" controls playsinline></video>
+            </div>
+            <div class="diff-pane">
+              <span class="diff-label" id="diffAfterLabel">AFTER (Edited)</span>
+              <video id="diffVideoAfter" controls playsinline></video>
+            </div>
+          </div>
+        </div>
+
+        <!-- Qwen3-VL Scene Compliance & Photogrammetry Report -->
+        <div class="card" id="analysisCard">
+          <div class="section-hdr" style="margin-bottom:4px;">
+            <span class="section-title">Qwen3-VL-8B Compliance &amp; Editorial Plan</span>
+            <span class="badge badge-no_video" id="complianceBadge">Awaiting Video</span>
+          </div>
+          <div id="analysisBody" style="font-size:13px;color:var(--text-2);">
+            Upload a video to run scene cut detection, audio silence mapping, brand-safety compliance, and photogrammetric ad-spot localization on the 16 GB Heavy Node.
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: 3-Tier Render Engine, Live Job/QA & Chat -->
+      <aside class="studio-col studio-right">
+        <div class="panel-tabs">
+          <button class="panel-tab active" data-ptab="edit">AI Brand Insertion</button>
+          <button class="panel-tab" data-ptab="chat">Review &amp; Chat <span id="chatCount"></span></button>
+        </div>
+
+        <!-- Tab: AI Brand Insertion -->
+        <div id="ptab-edit">
+          <!-- Live Job Progress & Final QA -->
+          <div class="card" id="activeJobCard" style="display:none;margin-bottom:12px;border-color:rgba(56,189,248,0.4);">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong id="jobTitleText">Job Running...</strong>
+              <span class="badge badge-rendering" id="jobStatusBadge">rendering</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-2);margin-top:5px;" id="jobDetailText">Dispatching across GPU workers...</div>
+          </div>
+
+          <div class="form-row">
+            <span class="label">1. Select Video Insertion Pipeline</span>
+            <div class="tier-cards" id="tierCards">
+              <div class="tier-card" data-tier="tier1_planar">
+                <div class="tier-card-hdr">
+                  <span>Tier 1 &middot; Planar Surface Warp</span>
+                  <span class="badge badge-in_review">~10s &middot; CoTracker3</span>
+                </div>
+                <div class="tier-card-desc">GPU point tracking + perspective homography. Ideal for flat walls, monitors, banners &amp; signage.</div>
+              </div>
+              <div class="tier-card active" data-tier="tier3_object">
+                <div class="tier-card-hdr">
+                  <span>Tier 3 &middot; Real-Label Surface Product</span>
+                  <span class="badge badge-approved">~15s &middot; RVM + Depth</span>
+                </div>
+                <div class="tier-card-desc">Pixel-exact brand packaging/can/bottle on desks or ledges with contact shadow, scene tint &amp; person occlusion.</div>
+              </div>
+              <div class="tier-card" data-tier="tier2_inpaint">
+                <div class="tier-card-hdr">
+                  <span>Tier 2 &middot; Wan 2.1 VACE 3D Generative</span>
+                  <span class="badge badge-rendering">~2m &middot; Diffusion</span>
+                </div>
+                <div class="tier-card-desc">Full 3D video diffusion on the 16 GB Heavy Node + SAM 2 + Real-ESRGAN 2&times; + RIFE. Ideal for glowing neon props &amp; storefronts.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="label">2. Time Window (Seconds)</span>
+              <div style="display:flex;gap:4px;margin-bottom:4px;">
+                <button type="button" class="btn btn-sm" id="btnTimeFromPlayer" style="padding:2px 7px;font-size:11px;">From Playhead (+3s)</button>
+                <button type="button" class="btn btn-sm" id="btnTimeFromAi" style="padding:2px 7px;font-size:11px;">AI Window</button>
+              </div>
+            </div>
+            <div class="grid-2">
+              <input class="input" type="number" step="0.1" min="0" id="editStartSec" placeholder="Start (auto)" />
+              <input class="input" type="number" step="0.1" min="0.2" id="editEndSec" placeholder="End (auto)" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="label">3. Placement Box (720p Proxy px)</span>
+              <button type="button" class="btn btn-sm" id="btnClearBbox" style="padding:2px 7px;font-size:11px;">Clear (Auto)</button>
+            </div>
+            <div class="grid-4">
+              <input class="input" type="number" id="bboxX" placeholder="X" />
+              <input class="input" type="number" id="bboxY" placeholder="Y" />
+              <input class="input" type="number" id="bboxW" placeholder="W" />
+              <input class="input" type="number" id="bboxH" placeholder="H" />
+            </div>
+          </div>
+
+          <div class="form-row" id="tier2MaskRow" style="display:none;">
+            <span class="label">Wan VACE Mask Strategy</span>
+            <select class="select" id="editMaskMode">
+              <option value="box">Box Region (Best for adding onto empty walls / desks)</option>
+              <option value="auto">Auto (SAM 2 object track with empty-surface fallback)</option>
+              <option value="sam2">SAM 2 Strict Object Replacement</option>
+              <option value="dino">GroundingDINO Text-Prompt Auto-Detect</option>
+            </select>
+          </div>
+
+          <div class="form-row" id="tier3LatheRow">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;">
+              <input type="checkbox" id="editUseLathe" />
+              <span>3D Cylindrical Lathe Turntable (spin opaque bottle/can photo with camera yaw)</span>
+            </label>
+          </div>
+
+          <div class="form-row">
+            <span class="label">4. Brand Product / Logo PNG (Alpha Respected)</span>
+            <input class="input" type="file" id="productFileInput" accept="image/png,image/jpeg,image/webp" />
+            <div class="asset-presets">
+              <button type="button" class="btn btn-sm" data-preset-png="/storage/demo_assets/pulse_can.png" data-preset-name="pulse_can.png">Use Pulse Energy Can</button>
+              <button type="button" class="btn btn-sm" data-preset-png="/storage/demo_assets/technova_sign.png" data-preset-name="technova_sign.png">Use TechNova Neon Badge</button>
+            </div>
+            <div class="asset-preview-box" id="assetPreviewBox">
+              <img id="assetPreviewImg" src="/storage/demo_assets/pulse_can.png" alt="Asset" />
+              <div>
+                <div style="font-weight:600;font-size:12.5px;" id="assetPreviewName">pulse_can.png (Demo Preset)</div>
+                <div style="font-size:11px;color:var(--text-2);">Ready for GPU compositing / VACE conditioning</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <span class="label">5. Placement / Generative Prompt</span>
+            <textarea class="textarea" id="editPromptInput" placeholder="Describe the product placement or Wan 2.1 VACE generative prop...">Pulse Zero Sugar energy drink can standing naturally in the creator studio</textarea>
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;padding:11px;font-size:14px;" id="btnRunEdit">
+            Render AI Brand Insertion
+          </button>
+
+          <!-- Brand Approval Actions -->
+          <div class="card" style="margin-top:14px;">
+            <span class="label">Brand Sign-Off (Active Version)</span>
+            <div class="grid-2" style="margin-top:6px;">
+              <button class="btn btn-success" id="btnApproveVersion">Approve Version</button>
+              <button class="btn btn-danger" id="btnRejectVersion">Request Changes</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab: Collaboration Chat -->
+        <div id="ptab-chat" style="display:none;">
+          <div class="chat-list" id="chatList"></div>
+          <div class="form-row">
+            <textarea class="textarea" id="chatInput" placeholder="Leave timestamped review notes for creator or brand..."></textarea>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <label style="font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:5px;cursor:pointer;">
+              <input type="checkbox" id="chatAttachTs" checked />
+              <span>Attach current video timestamp</span>
+            </label>
+            <button class="btn btn-primary btn-sm" id="btnSendChat">Send Note</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- VIEW 2: CREATOR DIRECTORY & LIVE SOCIAL URL INSPECTOR -->
+  <main id="view-creators" class="view">
+    <div class="page-wrap">
+      <div class="card" style="margin-bottom:20px;border-color:rgba(56,189,248,0.35);">
+        <div class="section-hdr">
+          <div>
+            <div style="font-weight:700;font-size:16px;">Live Social Profile URL Inspector (Zero-Key &amp; API Hybrid)</div>
+            <div style="font-size:12.5px;color:var(--text-2);">Paste any public YouTube, Instagram, TikTok, or Facebook creator link (e.g. <code>https://www.youtube.com/@mkbhd</code>) to fetch live follower/view telemetry, or link it to the signed-in Creator profile.</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;">
+          <input class="input" id="socialUrlInput" style="flex:1;min-width:260px;" value="https://www.youtube.com/@mkbhd" placeholder="https://www.youtube.com/@channel or https://www.instagram.com/handle/" />
+          <button class="btn btn-primary" id="btnInspectSocial">Inspect Live Stats</button>
+          <button class="btn" id="btnLinkSocialToMe" title="Attach URL to current Creator account">Save to Active Creator Profile</button>
+        </div>
+        <div id="socialPreviewResult" style="margin-top:12px;display:none;"></div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div style="font-size:18px;font-weight:700;">Verified Creator Partners</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input class="input" id="partnerSearchInput" placeholder="Search creator, niche, location..." style="width:230px;" />
+          <select class="select" id="partnerPlatformFilter" style="width:150px;">
+            <option value="">All Platforms</option>
+            <option value="youtube">YouTube</option>
+            <option value="instagram">Instagram</option>
+            <option value="tiktok">TikTok</option>
+            <option value="facebook">Facebook</option>
+          </select>
+          <button class="btn btn-sm" id="btnFilterPartners">Filter</button>
+        </div>
+      </div>
+      <div class="cards-grid" id="partnersGrid"></div>
+    </div>
+  </main>
+
+  <!-- VIEW 3: CAMPAIGNS & PROPOSALS -->
+  <main id="view-campaigns" class="view">
+    <div class="page-wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <div>
+          <div style="font-size:18px;font-weight:700;">Brand Campaigns &amp; Sponsorship Deals</div>
+          <div style="font-size:12.5px;color:var(--text-2);">Accepting any proposal automatically spins up a linked AI Video Studio workspace carrying the campaign's product height (cm), placement mode &amp; brand guidelines.</div>
+        </div>
+        <button class="btn btn-primary" id="btnOpenNewCampaign">+ Launch Brand Campaign</button>
+      </div>
+      <div class="cards-grid" id="campaignsGrid"></div>
+
+      <div style="font-size:18px;font-weight:700;margin-top:28px;margin-bottom:10px;">Proposals &amp; Active Negotiations</div>
+      <div class="cards-grid" id="proposalsGrid"></div>
+    </div>
+  </main>
+
+  <!-- VIEW 4: CLUSTER TELEMETRY & ANALYTICS -->
+  <main id="view-overview" class="view">
+    <div class="page-wrap">
+      <div class="kpi-grid" id="analyticsKpiGrid"></div>
+      <div class="grid-2" style="gap:16px;">
+        <div class="card">
+          <div class="section-title" style="margin-bottom:10px;">Live 2-Laptop Multi-GPU Cluster Status</div>
+          <pre id="clusterJsonBox" style="background:var(--bg-0);padding:12px;border-radius:8px;border:1px solid var(--border);overflow-x:auto;font-size:12px;color:#93c5fd;margin:0;"></pre>
+        </div>
+        <div class="card">
+          <div class="section-title" style="margin-bottom:10px;">3-Tier Hybrid Video Engine Architecture</div>
+          <div style="display:grid;gap:10px;font-size:13px;color:var(--text-1);">
+            <div class="stat-mini">
+              <strong style="color:var(--cyan);">Gateway Laptop (8 GB RTX 4070)</strong>
+              <div style="color:var(--text-2);margin-top:3px;">Runs FastAPI, SQLite Marketplace, FFmpeg NVENC lossless-splice, 720p proxy &amp; scene cut detection, GroundingDINO + SAM 2.1, CoTracker3 (bf16), RVM + Depth-Anything-V2 occlusion, Real-ESRGAN 2&times;, and Vulkan RIFE v4.6.</div>
+            </div>
+            <div class="stat-mini">
+              <strong style="color:#d8b4fe;">Heavy GPU Node (16 GB RTX 3080 over Tailscale SSH)</strong>
+              <div style="color:var(--text-2);margin-top:3px;">Runs LM Studio <code>qwen/qwen3-vl-8b</code> (Brand-Safety Compliance, Ad-Spot Localization, Photogrammetric Product Sizing &amp; Post-Render Final QA) and <code>Wan2.1-VACE-1.3B-diffusers</code> 3D Video Diffusion with automatic VRAM guard handoff.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- MODAL: NEW PROJECT -->
+  <div class="modal-backdrop" id="modalNewProject">
+    <div class="modal">
+      <div style="font-size:16px;font-weight:700;margin-bottom:12px;">Create AI Video Workspace</div>
+      <div class="form-row">
+        <span class="label">Project Title</span>
+        <input class="input" id="newProjTitle" value="Creator Studio Sponsorship — Dynamic Cut" />
+      </div>
+      <div class="form-row">
+        <span class="label">Brand Safety &amp; Placement Guidelines</span>
+        <textarea class="textarea" id="newProjGuidelines">Clean studio lighting, family-friendly tech/gaming tone, no competitor beverage or peripheral logos.</textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button class="btn" id="btnCancelNewProject">Cancel</button>
+        <button class="btn btn-primary" id="btnConfirmNewProject">Create Workspace</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: NEW CAMPAIGN -->
+  <div class="modal-backdrop" id="modalNewCampaign">
+    <div class="modal">
+      <div style="font-size:16px;font-weight:700;margin-bottom:12px;">Launch Brand Campaign</div>
+      <div class="form-row">
+        <span class="label">Campaign Title</span>
+        <input class="input" id="campTitle" value="Pulse Zero Sugar — Gaming Desk Integration" />
+      </div>
+      <div class="grid-2 form-row">
+        <div>
+          <span class="label">Product Name</span>
+          <input class="input" id="campProduct" value="Pulse Zero Sugar 330ml Can" />
+        </div>
+        <div>
+          <span class="label">Real Product Height (cm)</span>
+          <input class="input" type="number" step="0.5" id="campHeightCm" value="14.6" />
+        </div>
+      </div>
+      <div class="grid-2 form-row">
+        <div>
+          <span class="label">Placement Mode</span>
+          <select class="select" id="campPlacementMode">
+            <option value="surface_object">Surface Object (Desk / Table)</option>
+            <option value="flat_signage">Flat Signage / Wall Logo</option>
+            <option value="background_store">3D Generative Studio Prop</option>
+          </select>
+        </div>
+        <div>
+          <span class="label">Budget (USD)</span>
+          <input class="input" type="number" id="campBudget" value="4500" />
+        </div>
+      </div>
+      <div class="form-row">
+        <span class="label">Brand Guidelines</span>
+        <textarea class="textarea" id="campGuidelines">Keep label facing camera clearly; no alcohol or energy drink competitors in frame.</textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button class="btn" id="btnCancelCampaign">Cancel</button>
+        <button class="btn btn-primary" id="btnConfirmCampaign">Publish Campaign</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

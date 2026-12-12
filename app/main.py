@@ -14,6 +14,7 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from sqlmodel import Field, Session, SQLModel, func, select  # noqa: E402
 
@@ -38,6 +39,8 @@ async def lifespan(_):
 
 
 STORAGE.mkdir(exist_ok=True)
+STATIC_DIR = ROOT / "app" / "static"
+STATIC_DIR.mkdir(exist_ok=True)
 app = FastAPI(title="Seamly API", lifespan=lifespan,
               description="Brand x creator collaboration platform & 4K AI video engine. "
                           "Includes JWT auth (`/auth/*`), influencer directory & multi-platform social stats "
@@ -45,8 +48,14 @@ app = FastAPI(title="Seamly API", lifespan=lifespan,
                           "collaborative AI video workspaces (`/projects/*`).")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/storage", StaticFiles(directory=STORAGE), name="storage")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(auth_router)
 app.include_router(platform_router)
+
+
+@app.get("/", include_in_schema=False)
+def serve_showcase_ui():
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 # ---- request / response bodies ----

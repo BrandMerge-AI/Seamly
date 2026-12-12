@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from typing import Any, Dict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -55,6 +56,8 @@ class HeavyNodeService:
         )
         self.work_dir = Path(tempfile.gettempdir()) / "radu_heavy_node_16gb_vram_work"
         self.work_dir.mkdir(parents=True, exist_ok=True)
+        # Serialize GPU jobs across concurrent HTTP callers so VLM loads and Wan diffusion never collide on 16 GB VRAM
+        self._gpu_lock = threading.Lock()
 
     def health(self) -> Dict[str, Any]:
         vram = query_gpu_vram_mb()
@@ -88,6 +91,10 @@ class HeavyNodeService:
                 "gpu_offload": os.environ.get("LMS_GPU_OFFLOAD", "max")}
 
     def handle_plan_and_comply(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._gpu_lock:
+            return self._handle_plan_and_comply_locked(body)
+
+    def _handle_plan_and_comply_locked(self, body: Dict[str, Any]) -> Dict[str, Any]:
         job_id = str(body["job_id"])
         sponsor = SponsorAsset(**body["sponsor"])
         audience = AudienceContext(**body.get("audience", {}))
@@ -136,6 +143,10 @@ class HeavyNodeService:
         return plan.to_dict()
 
     def handle_vace_inpaint(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._gpu_lock:
+            return self._handle_vace_inpaint_locked(body)
+
+    def _handle_vace_inpaint_locked(self, body: Dict[str, Any]) -> Dict[str, Any]:
         job_id = str(body["job_id"])
         chunk_id = str(body["chunk_id"])
         job_dir = self.work_dir / job_id / chunk_id
@@ -180,6 +191,10 @@ class HeavyNodeService:
         }
 
     def handle_final_qa(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._gpu_lock:
+            return self._handle_final_qa_locked(body)
+
+    def _handle_final_qa_locked(self, body: Dict[str, Any]) -> Dict[str, Any]:
         job_id = str(body.get("job_id", "qa"))
         frame_path = None
         if body.get("sample_frame_jpg_b64"):
@@ -271,8 +286,12 @@ def run_server(service: HeavyNodeService, host: str, port: int, force_stdlib: bo
         def log_message(self, fmt: str, *args: Any) -> None:
             print(f"[Heavy 16GB HTTP] {fmt % args}")
 
+    class _ExclusiveHTTPServer(ThreadingHTTPServer):
+        # On Windows SO_REUSEADDR lets two processes bind :8001 simultaneously, silently shadowing the newer server.
+        allow_reuse_address = os.name != "nt"
+
     print(f"[Heavy 16GB Node] Listening on http://{host}:{port} (zero-dependency HTTP mode)")
-    ThreadingHTTPServer((host, port), _Handler).serve_forever()
+    _ExclusiveHTTPServer((host, port), _Handler).serve_forever()
 
 
 def main() -> None:

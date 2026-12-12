@@ -4,10 +4,12 @@ Populates realistic Brands, Content Partners (with Instagram / Facebook / TikTok
 open Campaigns, and sample Proposals on first startup (only when `users` is empty).
 All demo accounts share password `seamly123` (see `GET /auth/demo-accounts`).
 """
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 from sqlmodel import Session, select
 
 from .auth import hash_password
-from .db import (BrandProfile, Campaign, CampaignStatus, CollaborationProposal, PartnerProfile, Project,
+from .db import (ROOT, BrandProfile, Campaign, CampaignStatus, CollaborationProposal, PartnerProfile, Project,
                  ProposalStatus, SenderRole, SocialAccount, SocialPlatform, User, engine)
 from .social_stats import _default_demographics, profile_url_for, recompute_partner_aggregates
 
@@ -48,7 +50,45 @@ def _backfill_brand_profiles(s: Session):
     s.commit()
 
 
+def _ensure_demo_assets():
+    """Ensure transparent brand PNG presets exist in storage/demo_assets/ for fresh clones."""
+    out_dir = ROOT / "storage" / "demo_assets"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    can_path = out_dir / "pulse_can.png"
+    sign_path = out_dir / "technova_sign.png"
+    if not can_path.exists():
+        W, H = 360, 680
+        arr = np.zeros((H, W, 4), dtype=np.uint8)
+        xs = np.linspace(-1.0, 1.0, W)[None, :]
+        ys = np.linspace(0.0, 1.0, H)[:, None]
+        mask = ((np.abs(xs) < 0.72) & (ys > 0.08) & (ys < 0.95))
+        nx = np.clip(xs / 0.72, -1.0, 1.0)
+        nz = np.sqrt(np.maximum(0.0, 1.0 - nx ** 2))
+        shade = np.clip(0.30 + 0.72 * nz + np.exp(-((nx + 0.32) / 0.16) ** 2) * 0.50, 0.18, 1.4)
+        is_rim = (ys < 0.11) | (ys > 0.92)
+        stripe = (ys > 0.43 + 0.08 * nx) & (ys < 0.56 + 0.08 * nx) & (~is_rim)
+        r = np.where(is_rim, 205, np.where(stripe, 230, 16))
+        g = np.where(is_rim, 212, np.where(stripe, 36, 68))
+        b = np.where(is_rim, 224, np.where(stripe, 62, 195))
+        arr[..., 0] = np.clip(r * shade, 0, 255).astype(np.uint8)
+        arr[..., 1] = np.clip(g * shade, 0, 255).astype(np.uint8)
+        arr[..., 2] = np.clip(b * shade, 0, 255).astype(np.uint8)
+        arr[..., 3] = (mask * 255).astype(np.uint8)
+        im = Image.fromarray(arr, "RGBA")
+        d = ImageDraw.Draw(im)
+        f = ImageFont.load_default()
+        d.text((W // 2, int(H * 0.28)), "PULSE", fill=(245, 250, 255, 245), font=f, anchor="mm")
+        im.save(can_path)
+    if not sign_path.exists():
+        badge = Image.new("RGBA", (640, 320), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(badge)
+        bd.rounded_rectangle([24, 24, 616, 296], radius=38, fill=(14, 20, 36, 225), outline=(56, 189, 248, 255), width=8)
+        bd.text((320, 160), "TECHNOVA", fill=(248, 250, 252, 255), font=ImageFont.load_default(), anchor="mm")
+        badge.save(sign_path)
+
+
 def seed_demo_data():
+    _ensure_demo_assets()
     with Session(engine) as s:
         if s.exec(select(User).limit(1)).first() is not None:
             _backfill_brand_profiles(s)
