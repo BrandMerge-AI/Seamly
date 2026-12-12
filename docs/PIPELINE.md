@@ -175,12 +175,10 @@ If QA fails or doesn't answer, record `manual_review`. The brand's approve/rejec
 - Link: `docs/CONNECT.md`, `scripts/heavy_node_setup.ps1`, `scripts/connect_heavy_node.ps1`.
 
 **Left**
-1. Git (D4): this repo holds byte-identical copies of Radu's `adspot_finder.py`, `radu_heavy_node_16gb_vram/`,
-   `requirements_heavy_16gb.txt` (commit `dd89d2b`, + the 3 changes above) and his schemas merged into
-   `shared/schemas.py`. Histories are unrelated. After committing this step:
-   `git merge origin/main --allow-unrelated-histories`. On conflicts, keep ours for `shared/schemas.py`, `README.md`,
-   `requirements.txt`, `.gitignore` and the 3 changed heavy-node files. Then
-   `git rm raul_gateway_8gb/{gateway_server,masking_sam2,tracking_cotracker,upscale_compositor}.py`.
+1. Git (D4): merged on branch `integration` (Raul's history + Radu's `origin/main`, conflicts resolved to the
+   merged files; Radu's README kept as `docs/RADU_README.md`). `raul_gateway_8gb/` and `frontend_contract/` are still
+   there; remove `gateway_server.py`, `masking_sam2.py`, `tracking_cotracker.py`, `upscale_compositor.py` once the team agrees.
+   `main` on GitHub is untouched until `integration` is tested on both laptops.
 2. Radu: confirm R1 (pixel space of `SurfacePlacement`); time one real 241-frame chunk (budget < 10 min).
 3. Route 3 (tracked composite) is not wired (Q2).
 4. Frontend: build against `openapi.json` (Q1).

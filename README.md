@@ -8,6 +8,7 @@ Brand × content-partner collaboration backend and 4K-preserving AI video editin
 - `video-engine/` — Frame-exact FFmpeg/NVENC slicer & splicer, 720p proxy builder, Tier 1 planar tracker/warper, Tier 2 localized `832x480` VACE crop-and-composite pipeline, and isolated 8 GB VRAM GPU worker dispatcher (`workers/`).
 - `shared/schemas.py` — Shared contract between `app/`, `video-engine/`, and the 16 GB heavy node.
 - `radu_heavy_node_16gb_vram/` + `adspot_finder.py` — Radu's heavy node (Qwen3-VL planner/QA + Wan 2.1 VACE 1.3B, `:8001`) and scene analyzer. Run with `--vace-driver preview` locally as the stand-in (no Wan, no LM Studio needed).
+- `docs/RADU_README.md`, `docs/ARCHITECTURE.md`, `docs/STATUS.md` — Radu's heavy-node and `adspot_finder.py` docs. `raul_gateway_8gb/` and `frontend_contract/` are his earlier gateway, superseded by `app/` (D1) and kept until the team removes them.
 - `docs/PIPELINE.md` — end-to-end data flow and wire contract; `docs/CONNECT.md` — linking the two laptops; `scripts/` — SSH setup/tunnel.
 
 ## Quick Start
