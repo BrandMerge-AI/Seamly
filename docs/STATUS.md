@@ -39,7 +39,7 @@ Gateway (:8000) → heavy node (:8001) → LM Studio, on one laptop over localho
   was paused at ~150 MB: the laptop was on a phone hotspot at 0.02–0.46 MB/s. Resume on a fast connection with
   `snapshot_download('Wan-AI/Wan2.1-VACE-1.3B-diffusers', local_dir=..., ignore_patterns=['assets/*'])`; it picks up where it stopped.
 - **Real Wan 2.1 VACE has not run yet.** Only the 10 GB transformer GGUF is on disk
-  (`D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\`). Missing: `diffusers`, and the VAE + text
+  (`D:\LLM AI Models\QuantStack\Wan2.1_14B_VACE-GGUF\`) for 14B. Missing for 14B: the VAE + text
   encoder (`prefetch_offline_weights.py`, ~3.6 GB). Loading the UMT5 text encoder from city96's GGUF via
   `transformers` is untested.
 - **14B speed (estimate, not measured):** a 14B model at 832×480 on a laptop RTX 3080 is likely tens of
