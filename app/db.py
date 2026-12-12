@@ -99,6 +99,8 @@ class PartnerProfile(SQLModel, table=True):
     completed_deals: int = 0
     rating: float = 5.0
     is_verified: bool = False
+    # creator_import: niche tags, regular advertisers, estimated audience age, how the creator was found
+    insights: dict = Field(default_factory=dict, sa_column=Column(JSON))
     updated_at: datetime = Field(default_factory=_now)
 
 
@@ -230,6 +232,7 @@ def init_db():
         _ensure_columns(c, "campaigns", {"placement_mode": "VARCHAR NOT NULL DEFAULT 'surface_object'",
                                          "product_real_height_cm": "FLOAT"})
         _ensure_columns(c, "edit_jobs", {"driver_used": "VARCHAR", "qa": "JSON"})
+        _ensure_columns(c, "partner_profiles", {"insights": "JSON"})
 
 
 def get_session():

@@ -109,4 +109,17 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
 ### Presentation video (2026-12-12, night)
 - `presentation/`: Remotion project, ~86 s 1080p pitch video in the site's style (10 scenes incl. the team's SCOP
   goals and the Beach, Please! sponsor campaigns). Screenshots come from `scripts/capture.mjs` against the running
-  site; the before/after uses `compare.mp4` halves (frame-locked). No soundtrack yet. See `presentation/README.md`.
+  site; the before/after uses `compare.mp4` halves (frame-locked). Soundtrack synced so its drop hits the before/after sweep. Rendered:
+  `Downloads\Seamly-prezentare.mp4` (86 s, 1080p). See `presentation/README.md`.
+
+### Creator & company import (2026-12-13)
+- `app/creator_import.py` (see `docs/CREATOR_IMPORT.md`) crawled out from Selly and 5GANG on YouTube: **500 Romanian
+  creators, 250 international creators, 200 Romanian companies, 150 international companies**, imported into
+  `seamly.db` as unclaimed profiles (no login possible) and listed in `data/creators/*.json`. ~35 min with 16 workers;
+  no YouTube rate limiting seen.
+- Each creator has niche tags, hashtags, advertisers (regular = 2+ videos; 159 creators have some), an audience-age
+  estimate from the niche, and their Instagram / TikTok / Facebook handles (614 with Instagram).
+- Competitors of Beach, Please! / Selly's businesses (other festivals, ticketing, rival labels, Mamaia clubs) are
+  excluded everywhere (`COMPETITOR`, researched list).
+- Served by the platform API (`/partners`, `/brands`); the website's Discover pages still show the static demo list.
+- Backup of the database before the import: `seamly.db.bak-before-import-*`.

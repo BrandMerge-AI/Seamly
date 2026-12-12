@@ -20,3 +20,11 @@ AI.md
 CLAUDE.md
 GEMINI.md
 .claude/
+
+seamly.db.bak-*
+# creator import: keep only the four final lists
+data/creators/*
+!data/creators/ro_creators.json
+!data/creators/intl_creators.json
+!data/creators/ro_companies.json
+!data/creators/intl_companies.json
