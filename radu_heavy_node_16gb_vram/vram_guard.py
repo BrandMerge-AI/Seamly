@@ -14,6 +14,7 @@ via `lms unload --all` if free VRAM < threshold. When the next VLM request arriv
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -66,14 +67,23 @@ def load_lm_studio_model_on_gpu(
     """
     lms_bin = _lms_bin()
     if lms_bin:
+        # LMS_GPU_OFFLOAD: "max" (default, whole model on the GPU), "auto" (LM Studio decides the split), or a
+        # ratio "0.0".."1.0". Models bigger than VRAM (e.g. a 35B at Q4, ~20 GB) need "auto" or a ratio.
+        offload = os.environ.get("LMS_GPU_OFFLOAD", "max").strip().lower()
+        attempts = [[] if offload == "auto" else ["--gpu", offload]]
+        if offload == "max":
+            attempts.append([])  # didn't fit fully: let LM Studio split it between GPU and CPU
         try:
             subprocess.run([lms_bin, "unload", "--all"], capture_output=True, text=True, timeout=60)
-            proc = subprocess.run(
-                [lms_bin, "load", model_id, "--gpu", "max", "-c", str(context_length), "-y"],
-                capture_output=True, text=True, timeout=300,
-            )
-            if proc.returncode == 0:
-                return True
+            for gpu_args in attempts:
+                proc = subprocess.run(
+                    [lms_bin, "load", model_id, *gpu_args, "-c", str(context_length), "-y"],
+                    capture_output=True, text=True, timeout=600,  # a 20 GB GGUF takes a while from disk
+                )
+                if proc.returncode == 0:
+                    return True
+                print(f"[VRAM Guard] lms load {model_id} {' '.join(gpu_args) or '(auto offload)'} failed: "
+                      f"{(proc.stderr or proc.stdout).strip()[-300:]}")
         except Exception:
             pass
 

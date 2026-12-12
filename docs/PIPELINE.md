@@ -23,7 +23,7 @@ This is the end-to-end data flow for turning a creator's video into a sponsored 
 | GPU | RTX 4070 Laptop 8 GB | RTX 3080 Laptop 16 GB |
 | Port | `:8000` (the UI talks **only** to this) | `:8001` (only the gateway calls it) |
 | Holds | native videos, DB, all splicing/encoding | nothing persistent (temp work dir) |
-| Models | CoTracker3, SAM 2.1-S, GroundingDINO, Real-ESRGAN x2, RIFE (Vulkan) | LM Studio `qwen/qwen3-vl-8b` (16k ctx, GPU), Wan 2.1 VACE 1.3B (diffusers) |
+| Models | CoTracker3, SAM 2.1-S, GroundingDINO, Real-ESRGAN x2, RIFE (Vulkan) | LM Studio planner/QA chosen by `VLM_MODEL` (Qwen 35B obliterated, `supergemma4-26b-uncensored-v2`, or the default `qwen/qwen3-vl-8b`; 16k ctx), Wan 2.1 VACE 1.3B (diffusers) |
 | Link | Tailscale: `AI_SERVER_URL=http://100.x.y.z:8001` in `.env` | |
 
 **Only 480p crops, JPEGs and one PNG cross the network. Native 4K never leaves the gateway.**
@@ -147,6 +147,10 @@ If QA fails or doesn't answer, record `manual_review`. The brand's approve/rejec
   The HN unloads LM Studio models before Wan (`vram_guard.ensure_vram_for_wan21`).
 - **R6 Color/alpha.** Product PNG is RGBA. Tier 1 uses the alpha; the HN flattens onto white for the VACE reference. The gateway
   color-matches the returned crop (ridge regression) before compositing.
+- **R8 Planner model.** Any LM Studio model works (the gateway never sees which). It must have **vision** (LM Studio
+  type `vlm`, i.e. a GGUF loaded with its mmproj) for mask boxes, surface placement and QA. A text-only model
+  still plans and checks compliance, but guesses the box blind. `/health` shows `planner_model` and `planner_has_vision`.
+  Models bigger than VRAM: `LMS_GPU_OFFLOAD=auto` (or a ratio) and a longer `LMS_TIMEOUT_SEC`.
 - **R7 Honesty.** `driver_used`, plan fallback (`brand_safety_score: 0`, "NOT checked") and QA `manual_review`
   pass through to the API unchanged. Scores are never raised.
 

@@ -34,6 +34,22 @@ The heavy node also needs:
 - LM Studio with `qwen/qwen3-vl-8b`;
 - the Wan weights (`docs/STATUS.md` in his repo).
 
+### Planner model (Qwen 35B obliterated / supergemma4 uncensored / qwen3-vl-8b)
+
+Set this once on Radu's laptop with `setx`, then open a new terminal. SSH sessions pick it up too:
+
+```powershell
+setx VLM_MODEL "35b"            # any part of the model id as LM Studio lists it; "supergemma4" for the Gemma
+setx LMS_GPU_OFFLOAD "auto"     # the 35B (~20 GB at Q4) doesn't fit in 16 GB: let LM Studio split GPU/CPU
+setx LMS_TIMEOUT_SEC "900"      # one model call; a split 35B is slower than the 8B on the GPU
+```
+
+- **Vision is required for good boxes.** In LM Studio the model must show the *Vision* badge: the GGUF needs its
+  `mmproj` file. Without it the planner still runs, but it gets no images and guesses the edit box blind.
+  `/health` shows this as `planner_has_vision`.
+- Raul can switch models per session with `-VlmModel` on the connect script (`35b`, `supergemma4`, `qwen3-vl-8b`).
+- Each time Wan runs, the planner is unloaded from VRAM, so the next upload reloads it. For a 35B that's tens of seconds.
+
 ## 3. Raul, each session
 
 ```powershell
@@ -45,7 +61,7 @@ ssh <user>@<ip> "echo ok"   # first time only: accept the host key, check the lo
 - Keep that terminal open: it carries the tunnel and Radu's log. Ctrl+C stops both.
 - If Radu runs the server himself, use `-NoStart` (tunnel only). He must start it with `--host 127.0.0.1 --port 8001`.
 - Check from a second terminal with `Invoke-RestMethod http://127.0.0.1:8001/health`. It should show `lm_studio_online: true`
-  and `active_vace_driver: diffusers`.
+  `active_vace_driver: diffusers`, and `planner_model` + `planner_has_vision: true` for the model you want.
 - Stop any local preview heavy node first, because it also uses port 8001. The script refuses to start if the port is taken.
 
 ## 4. First real test, in this order

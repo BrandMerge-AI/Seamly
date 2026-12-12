@@ -2,6 +2,7 @@
 # http://127.0.0.1:8001 (= AI_SERVER_URL, no .env change), and by default starts the heavy node on his
 # laptop in the same session. Its log streams here; Ctrl+C stops the server and closes the tunnel.
 #   .\scripts\connect_heavy_node.ps1 -HostName 100.x.y.z -User radu -RepoPath "C:\Users\radu\Seamly"
+#   .\scripts\connect_heavy_node.ps1 -HostName 100.x.y.z -User radu -RepoPath "..." -VlmModel 35b  # planner model
 #   .\scripts\connect_heavy_node.ps1 -HostName 100.x.y.z -User radu -NoStart    # he runs the server himself
 # Check from a second terminal:  Invoke-RestMethod http://127.0.0.1:8001/health
 # See docs/CONNECT.md.
@@ -11,6 +12,7 @@ param(
     [string]$RepoPath = "",
     [ValidateSet("diffusers", "preview", "auto", "comfyui")][string]$Driver = "diffusers",
     [string]$Python = ".venv\Scripts\python.exe",
+    [string]$VlmModel = "",  # part of the LM Studio model id ('35b', 'supergemma4', 'qwen3-vl-8b'); empty = his VLM_MODEL env
     [int]$LocalPort = 8001,
     [switch]$NoStart
 )
@@ -30,7 +32,7 @@ if ($NoStart) {
     # remote side runs in cmd.exe (Windows OpenSSH default shell). The server binds 127.0.0.1 only: reachable
     # through this tunnel, not from the network. `lms server start` is a no-op if LM Studio's server is already up.
     $remote = "(lms server start >nul 2>&1) & cd /d `"$RepoPath`" && `"$Python`" -u radu_heavy_node_16gb_vram\server.py " +
-              "--host 127.0.0.1 --port 8001 --vace-driver $Driver"
+              "--host 127.0.0.1 --port 8001 --vace-driver $Driver" + $(if ($VlmModel) { " --vlm-model `"$VlmModel`"" } else { "" })
     Write-Host "Starting the heavy node on $HostName ($Driver) and tunnelling it to http://127.0.0.1:$LocalPort ..."
     ssh -t @tunnel $remote
 }

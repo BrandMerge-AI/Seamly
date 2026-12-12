@@ -13,6 +13,7 @@ in your local LM Studio (`http://127.0.0.1:1234`):
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
@@ -576,7 +577,8 @@ class VLMDirector:
         lm_studio_url: str = "http://127.0.0.1:1234",
         preferred_model: str = "auto",
     ):
-        self.client = LMStudioClient(base_url=lm_studio_url, timeout=240)
+        # LMS_TIMEOUT_SEC: one model call. 240 s fits an 8B on the GPU; a 35B split GPU/CPU needs more.
+        self.client = LMStudioClient(base_url=lm_studio_url, timeout=int(os.environ.get("LMS_TIMEOUT_SEC", "240")))
         self.preferred_model = preferred_model
 
     def _pick_model(self, prefer_vision_for_qa: bool = False) -> tuple[str, bool]:

@@ -70,9 +70,22 @@ class HeavyNodeService:
             "gpu_vram": vram,
             "lm_studio_online": lms_ok,
             "lm_studio_models": models,
+            **self._planner_info(lms_ok),
             "active_vace_driver": self.vace.resolve_active_driver(),
             "wan_model_path": self.vace.wan_model_path or "(awaiting path / standby preview active)",
         }
+
+    def _planner_info(self, lms_ok: bool) -> Dict[str, Any]:
+        """Which model plans/QAs and whether it can see frames: without vision the mask box is guessed blind."""
+        if not lms_ok:
+            return {"planner_model": None, "planner_has_vision": False}
+        try:
+            model_id, is_vlm = self.director._pick_model_id(prefer_vision_for_qa=True)
+        except Exception as exc:
+            return {"planner_model": None, "planner_has_vision": False, "planner_error": str(exc)[:200]}
+        return {"planner_model": model_id, "planner_has_vision": is_vlm,
+                "planner_preference": self.director.preferred_model,
+                "gpu_offload": os.environ.get("LMS_GPU_OFFLOAD", "max")}
 
     def handle_plan_and_comply(self, body: Dict[str, Any]) -> Dict[str, Any]:
         job_id = str(body["job_id"])
@@ -271,7 +284,9 @@ def main() -> None:
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8001)
     p.add_argument("--lm-studio-url", default=os.environ.get("LM_STUDIO_URL", "http://127.0.0.1:1234"))
-    p.add_argument("--vlm-model", default="auto", help="LM Studio model ('auto', 'gemma', or 'qwen3-vl-8b')")
+    p.add_argument("--vlm-model", default=os.environ.get("VLM_MODEL", "auto"),
+                   help="LM Studio model: 'auto', or any part of its id as /health lists it (e.g. '35b', "
+                        "'supergemma4'). Default: env VLM_MODEL, else auto (prefers qwen3-vl-8b).")
     p.add_argument("--vace-driver", default="auto", choices=["auto", "diffusers", "comfyui", "preview"])
     p.add_argument("--wan-model-path", default=os.environ.get("WAN_VACE_MODEL_PATH", ""))
     p.add_argument("--comfyui-url", default="http://127.0.0.1:8188")

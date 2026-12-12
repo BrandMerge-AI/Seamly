@@ -14,7 +14,7 @@ from slicer import probe
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 AI_SERVER = os.environ.get("AI_SERVER_URL", "http://127.0.0.1:8001").rstrip("/")
-PLAN_TIMEOUT = float(os.environ.get("AI_TIMEOUT_SEC", "600"))  # first call may load Qwen3-VL into VRAM
+PLAN_TIMEOUT = float(os.environ.get("AI_TIMEOUT_SEC", "1800"))  # loads the planner model; up to 4 model calls
 # R5: the heavy node runs one GPU job at a time (Qwen-VL and Wan can't share 16 GB). Every call holds this.
 HEAVY_LOCK = asyncio.Lock()
 
