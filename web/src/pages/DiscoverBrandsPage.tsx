@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Building2, CalendarClock, ExternalLink, MapPin, Sparkles, Users, Wand2, Layers } from 'lucide-react';
 import { PageShell } from '../components/layout/PageShell';
+import { useAuth } from '../context/AuthContext';
 import { DiscoverToolbar } from '../components/discover/DiscoverToolbar';
 import { Avatar, DiscoverGrid, LiftCard, Stat, useFakeLoad } from '../components/discover/DiscoverGrid';
 import { PAGE, gradientFor, initialsOf, usePlatformList, type BrandCard as Company } from '../data/platform';
@@ -44,7 +45,7 @@ const BrandCard: React.FC<{ c: BrandCampaign }> = ({ c }) => (
   </LiftCard>
 );
 
-const CompanyCard: React.FC<{ c: Company }> = ({ c }) => {
+const CompanyCard: React.FC<{ c: Company; canContact: boolean }> = ({ c, canContact }) => {
   const { user: u, profile: p } = c;
   const name = p.company_name || u.display_name;
   return (
@@ -65,9 +66,13 @@ const CompanyCard: React.FC<{ c: Company }> = ({ c }) => {
         </div>
       )}
       <div className="relative mt-auto flex gap-2 pt-1">
-        <Link to="/agent" className="btn btn-primary flex-1 !px-3" aria-label={`Propune colaborare către ${name}`}>
-          <Sparkles className="h-4 w-4" aria-hidden="true" /> Propune
-        </Link>
+        {canContact ? (
+          <Link to={`/mesaje?cu=${u.id}`} className="btn btn-primary flex-1 !px-3" aria-label={`Scrie-i lui ${name}`}>
+            <Sparkles className="h-4 w-4" aria-hidden="true" /> Propune
+          </Link>
+        ) : (
+          <span className="btn btn-ghost flex-1 !px-3 opacity-60 cursor-not-allowed" title="Conversațiile sunt între un sponsor și un creator">Doar pentru creatori</span>
+        )}
         {u.website && (
           <a href={u.website} target="_blank" rel="noopener noreferrer" className="btn btn-ghost !px-3" aria-label={`Site-ul ${name} (fereastră nouă)`}>
             <ExternalLink className="h-4 w-4" aria-hidden="true" /> Site
@@ -81,6 +86,8 @@ const CompanyCard: React.FC<{ c: Company }> = ({ c }) => {
 /** Companies from the platform API: signed-up brands plus the ones found in Selly's network (app/creator_import.py). */
 const CompanyDirectory: React.FC = () => {
   const { items: all, ready, error } = usePlatformList<Company>('/brands');
+  const { session } = useAuth();
+  const canContact = !session || session.user.role === 'creator';
   const [search, setSearch] = useState('');
   const [industry, setIndustry] = useState('all');
   const [zone, setZone] = useState('all');
@@ -138,7 +145,7 @@ const CompanyDirectory: React.FC = () => {
       <DiscoverGrid
         items={items.slice(0, shown)}
         getKey={c => String(c.user.id)}
-        render={c => <CompanyCard c={c} />}
+        render={c => <CompanyCard c={c} canContact={canContact} />}
         ready={ready}
         label="Companii"
         emptyTitle={error ? 'Serverul platformei nu răspunde' : 'Nicio companie pentru filtrele alese'}

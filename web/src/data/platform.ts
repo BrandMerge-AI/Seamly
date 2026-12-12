@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AUTH_API_URL } from '../context/AuthContext';
 
-interface UserPublic { id: number; email: string; display_name: string; handle_or_company: string; bio: string; website: string }
+interface UserPublic { id: number; display_name: string; handle_or_company: string; bio: string; website: string; unclaimed: boolean }
 
 export interface PartnerCard {
   user: UserPublic;
@@ -33,7 +33,7 @@ export function usePlatformList<T>(path: string) {
   return state;
 }
 
-export const isUnclaimed = (u: UserPublic) => u.email.endsWith('@unclaimed.seamly');
+export const isUnclaimed = (u: UserPublic) => u.unclaimed;
 
 export const initialsOf = (name: string) =>
   name.replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';

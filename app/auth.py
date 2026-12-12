@@ -22,7 +22,19 @@ from sqlmodel import Field, Session, SQLModel, select
 from .db import BrandProfile, PartnerProfile, SenderRole, SocialAccount, User, UserPublic, _now, get_session
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-SECRET_KEY = os.environ.get("SEAMLY_SECRET_KEY", "seamly-hackathon-dev-secret-change-in-prod").encode("utf-8")
+_SECRET_FILE = Path(__file__).resolve().parents[1] / ".seamly_secret"  # git-ignored; created on first start
+
+
+def _secret() -> bytes:
+    """Token signing key: SEAMLY_SECRET_KEY, else a random key kept on this machine (never a value from the repo)."""
+    if env := os.environ.get("SEAMLY_SECRET_KEY", "").strip():
+        return env.encode("utf-8")
+    if not _SECRET_FILE.exists():
+        _SECRET_FILE.write_text(secrets.token_urlsafe(48), "ascii")
+    return _SECRET_FILE.read_text("ascii").strip().encode("ascii")
+
+
+SECRET_KEY = _secret()
 TOKEN_TTL_SEC = 60 * 60 * 24 * 7  # 7 days
 PBKDF2_ITERS = 200_000
 
@@ -103,8 +115,43 @@ def current_user_required(user: User | None = Depends(current_user_optional)) ->
     return user
 
 
-def to_public(user: User) -> UserPublic:
-    return UserPublic.model_validate(user)
+def to_public(user: User, self_view: bool = False) -> UserPublic:
+    """Public view of a user; the email is only included for the account owner (`self_view`)."""
+    pub = UserPublic.model_validate(user)
+    pub.unclaimed = user.password_hash == "!unclaimed"
+    if not self_view:
+        pub.email = ""
+    return pub
+
+
+# ---- Login throttling ----
+# shortcut: in-memory, per process; enough for one server laptop, move to the DB/Redis if the API ever scales out
+MAX_FAILURES, FAILURE_WINDOW_SEC = 5, 15 * 60
+_failures: dict[str, list[float]] = {}
+
+
+def _check_throttle(email: str) -> None:
+    now = time.time()
+    recent = [t for t in _failures.get(email, []) if now - t < FAILURE_WINDOW_SEC]
+    _failures[email] = recent
+    if len(recent) >= MAX_FAILURES:
+        raise HTTPException(429, "too many failed logins; try again in 15 minutes")
+
+
+def _authenticate(s: Session, email: str, password: str, upgrade_to: str | None = None) -> User:
+    """Check a login. `upgrade_to`: the browser's password-derived login key; an account created before the browser
+    started deriving it (stored hash of the raw password) is moved over to it on its first successful login."""
+    email = email.strip().lower()
+    _check_throttle(email)
+    user = s.exec(select(User).where(User.email == email)).first()
+    if not user or not verify_password(password, user.password_hash):
+        _failures.setdefault(email, []).append(time.time())
+        raise HTTPException(401, "invalid email or password")
+    _failures.pop(email, None)
+    if upgrade_to:
+        user.password_hash = hash_password(upgrade_to)
+        s.add(user); s.commit(); s.refresh(user)
+    return user
 
 
 # ---- Request / Response schemas ----
@@ -132,6 +179,13 @@ class RegisterBody(BaseModel):
 class LoginBody(BaseModel):
     email: str
     password: str
+    upgrade_to: str | None = Field(default=None, min_length=20,
+                                   description="one-time move of an old account to the browser-derived login key")
+
+
+class KeysBody(BaseModel):
+    public_key: str = Field(min_length=40, max_length=1000)
+    encrypted_private_key: str = Field(min_length=40, max_length=4000)
 
 
 class AuthResponse(SQLModel):
@@ -142,6 +196,7 @@ class AuthResponse(SQLModel):
 
 class MeResponse(SQLModel):
     user: UserPublic
+    encrypted_private_key: str = Field(default="", description="your own wrapped chat key (only the browser can open it)")
     partner_profile: PartnerProfile | None = None
     brand_profile: BrandProfile | None = None
     socials: list[SocialAccount] = []
@@ -219,26 +274,22 @@ def register(body: RegisterBody, s: Session = Depends(get_session)):
         )
         s.add(bprof); s.commit()
 
-    return AuthResponse(access_token=create_access_token(user), user=to_public(user))
+    return AuthResponse(access_token=create_access_token(user), user=to_public(user, self_view=True))
 
 
-@router.post("/login", response_model=AuthResponse, summary="Log in with JSON {email, password}")
+@router.post("/login", response_model=AuthResponse, summary="Log in with JSON {email, password}",
+             description="The website sends a key derived from the password in the browser, never the password. "
+                         "5 failed attempts lock the email for 15 minutes.")
 def login(body: LoginBody, s: Session = Depends(get_session)):
-    email = body.email.strip().lower()
-    user = s.exec(select(User).where(User.email == email)).first()
-    if not user or not verify_password(body.password, user.password_hash):
-        raise HTTPException(401, "invalid email or password")
-    return AuthResponse(access_token=create_access_token(user), user=to_public(user))
+    user = _authenticate(s, body.email, body.password, body.upgrade_to)
+    return AuthResponse(access_token=create_access_token(user), user=to_public(user, self_view=True))
 
 
 @router.post("/token", response_model=AuthResponse,
              summary="OAuth2 form login (powers Swagger UI's Authorize button; username = email)")
 def login_oauth2(form: OAuth2PasswordRequestForm = Depends(), s: Session = Depends(get_session)):
-    email = form.username.strip().lower()
-    user = s.exec(select(User).where(User.email == email)).first()
-    if not user or not verify_password(form.password, user.password_hash):
-        raise HTTPException(401, "invalid email or password")
-    return AuthResponse(access_token=create_access_token(user), user=to_public(user))
+    user = _authenticate(s, form.username, form.password)
+    return AuthResponse(access_token=create_access_token(user), user=to_public(user, self_view=True))
 
 
 @router.get("/me", response_model=MeResponse, summary="Current authenticated user + partner/brand profile")
@@ -246,7 +297,19 @@ def get_me(user: User = Depends(current_user_required), s: Session = Depends(get
     prof = s.exec(select(PartnerProfile).where(PartnerProfile.user_id == user.id)).first()
     bprof = s.exec(select(BrandProfile).where(BrandProfile.user_id == user.id)).first()
     socials = s.exec(select(SocialAccount).where(SocialAccount.user_id == user.id)).all()
-    return MeResponse(user=to_public(user), partner_profile=prof, brand_profile=bprof, socials=socials)
+    return MeResponse(user=to_public(user, self_view=True), encrypted_private_key=user.encrypted_private_key,
+                      partner_profile=prof, brand_profile=bprof, socials=socials)
+
+
+@router.put("/keys", response_model=MeResponse, summary="Store your chat encryption keys (made in the browser)",
+            description="Set once. Re-sending the same public key (re-wrapped private key) is allowed; replacing it "
+                        "is refused, because messages encrypted to the old key would become unreadable.")
+def set_keys(body: KeysBody, user: User = Depends(current_user_required), s: Session = Depends(get_session)):
+    if user.public_key and user.public_key != body.public_key:
+        raise HTTPException(409, "encryption keys already set for this account")
+    user.public_key, user.encrypted_private_key = body.public_key, body.encrypted_private_key
+    s.add(user); s.commit(); s.refresh(user)
+    return get_me(user, s)
 
 
 @router.patch("/me", response_model=MeResponse, summary="Update current user's profile fields")
@@ -279,7 +342,8 @@ def update_me(body: UpdateMeBody, user: User = Depends(current_user_required), s
     if bprof:
         s.refresh(bprof)
     socials = s.exec(select(SocialAccount).where(SocialAccount.user_id == user.id)).all()
-    return MeResponse(user=to_public(user), partner_profile=prof, brand_profile=bprof, socials=socials)
+    return MeResponse(user=to_public(user, self_view=True), encrypted_private_key=user.encrypted_private_key,
+                      partner_profile=prof, brand_profile=bprof, socials=socials)
 
 
 @router.get("/demo-accounts", response_model=list[DemoAccountInfo],

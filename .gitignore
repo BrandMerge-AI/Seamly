@@ -28,3 +28,7 @@ data/creators/*
 !data/creators/intl_creators.json
 !data/creators/ro_companies.json
 !data/creators/intl_companies.json
+# accounts & chat: token signing key, uploaded brief photos / videos (the database is *.db above)
+.seamly_secret
+chat_files/
+logs/

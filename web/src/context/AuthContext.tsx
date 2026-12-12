@@ -1,9 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { UserRole } from '../types/agent';
 import { ZONES, type Zone } from '../data/discover';
+import { clearPrivateKeys, createKeys, deriveSecrets, openPrivateKey, savePrivateKey } from '../lib/e2e';
 
 /** Seamly platform API (app/main.py): JWT auth at /auth/*. The video gateway (port 8000) is a separate server. */
-export const AUTH_API_URL: string = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8002';
+// Same machine as the site by default, so a phone opening the laptop's address reaches the laptop's API too.
+export const AUTH_API_URL: string = import.meta.env.VITE_API_URL || `${location.protocol}//${location.hostname}:8002`;
 
 export interface SessionUser {
   id: string;
@@ -50,6 +52,7 @@ const toApiRole = (r: UserRole) => (r === 'creator' ? 'partner' : 'brand');
 interface ApiUser { id: number; email: string; role: 'partner' | 'brand'; display_name: string; handle_or_company: string; bio: string }
 interface ApiMe {
   user: ApiUser;
+  encrypted_private_key?: string;
   partner_profile?: { niche?: string; location?: string } | null;
   brand_profile?: { company_name?: string; headquarters?: string } | null;
 }
@@ -82,6 +85,7 @@ const api = async <T,>(path: string, init: RequestInit & { token?: string } = {}
   }
   if (res.ok) return res.json() as Promise<T>;
   if (res.status === 401) throw new AuthError(path === '/auth/login' ? 'Email sau parolă greșită.' : 'Sesiunea a expirat. Autentifică-te din nou.');
+  if (res.status === 429) throw new AuthError('Prea multe încercări greșite. Contul e blocat 15 minute.');
   if (res.status === 409) throw new AuthError('Există deja un cont cu acest email. Autentifică-te în schimb.');
   throw new AuthError(`Cererea a eșuat (${res.status}). Încearcă din nou.`);
 };
@@ -124,25 +128,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .catch((e: AuthError) => { if (e.message.startsWith('Sesiunea')) commit(null); }); // offline: keep the cached session
   }, [commit]);
 
-  const signIn = useCallback(async (path: string, body: object) => {
+  // The password stays in the browser: the server gets a key derived from it (lib/e2e.ts), and the same password
+  // unlocks this account's chat encryption key.
+  const secrets = async (email: string, password: string) => {
+    try {
+      return await deriveSecrets(email, password);
+    } catch {
+      throw new AuthError('Conexiunea nu e securizată: deschide Seamly prin HTTPS ca să te poți autentifica.');
+    }
+  };
+
+  const signIn = useCallback(async (path: string, body: object, wrapKey: CryptoKey) => {
     const { access_token } = await api<{ access_token: string }>(path, { method: 'POST', body: JSON.stringify(body) });
-    const me = await api<ApiMe>('/auth/me', { token: access_token });
+    let me = await api<ApiMe>('/auth/me', { token: access_token });
     const user = fromApi(me);
+    let privateKey: CryptoKey;
+    if (me.encrypted_private_key) {
+      privateKey = await openPrivateKey(wrapKey, me.encrypted_private_key);
+    } else { // first login since encryption exists: make this account's key pair
+      const k = await createKeys(wrapKey);
+      me = await api<ApiMe>('/auth/keys', { method: 'PUT', token: access_token,
+        body: JSON.stringify({ public_key: k.publicKey, encrypted_private_key: k.encryptedPrivateKey }) });
+      privateKey = k.privateKey;
+    }
+    await savePrivateKey(user.id, privateKey);
     commit(user, access_token);
     return user;
   }, [commit]);
 
-  const login = useCallback((i: AuthInput) => signIn('/auth/login', { email: i.email.trim(), password: i.password }), [signIn]);
+  const login = useCallback(async (i: AuthInput) => {
+    const email = i.email.trim();
+    const { loginKey, wrapKey } = await secrets(email, i.password);
+    try {
+      return await signIn('/auth/login', { email, password: loginKey }, wrapKey);
+    } catch (e) {
+      if (!(e instanceof AuthError) || !e.message.startsWith('Email sau')) throw e;
+      // account created before browser-side keys: the server checks the old password once and switches it over
+      return signIn('/auth/login', { email, password: i.password, upgrade_to: loginKey }, wrapKey);
+    }
+  }, [signIn]);
 
-  const signup = useCallback((i: AuthInput) => signIn('/auth/register', {
-    email: i.email.trim(),
-    password: i.password,
-    role: toApiRole(i.role),
-    display_name: i.name?.trim() || i.email.split('@')[0],
-    handle_or_company: i.role === 'brand' ? i.company?.trim() ?? '' : '',
-  }), [signIn]);
+  const signup = useCallback(async (i: AuthInput) => {
+    const email = i.email.trim();
+    const { loginKey, wrapKey } = await secrets(email, i.password);
+    return signIn('/auth/register', {
+      email,
+      password: loginKey,
+      role: toApiRole(i.role),
+      display_name: i.name?.trim() || email.split('@')[0],
+      handle_or_company: i.role === 'brand' ? i.company?.trim() ?? '' : '',
+    }, wrapKey);
+  }, [signIn]);
 
-  const logout = useCallback(() => commit(null), [commit]);
+  const logout = useCallback(() => { clearPrivateKeys().catch(() => {}); commit(null); }, [commit]);
 
   const updateProfile = useCallback<AuthContextValue['updateProfile']>(async (patch) => {
     const token = localStorage.getItem(TOKEN_KEY);

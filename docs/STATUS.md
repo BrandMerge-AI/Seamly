@@ -126,3 +126,16 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
 - Follower counts: 755 of 758 partners have real numbers (YouTube from the crawl or the public page, 555 Instagram,
   412 Facebook, 304 TikTok from public pages). The first import stored almost none: 16 parallel lookups timed out.
 - Backup of the database before the import: `seamly.db.bak-before-import-*`.
+
+### Chat, Studio brief and account security (2026-12-13)
+
+- `/mesaje`: sponsor ↔ creator conversations, opened from the Discover cards ("Propune colaborare" / "Propune").
+  The **Studio** button opens the brief: sponsor's product, placement type, requirements and photos; creator's video.
+- Chat text is **end-to-end encrypted** in the browser (ECDH P-256 + AES-GCM); the password never reaches the server.
+  Brief and files are not (the AI step must read them) and are served by signed, expiring links. Details: `docs/CHAT.md`.
+- Accounts hardened: no default signing key, login lockout, emails hidden, owner checks on every write endpoint,
+  private projects hidden from others.
+- Verified in the browser with two fresh accounts (sign-up, message both ways, brief + photo + video, log out/in,
+  phone layout); DB holds only ciphertext. Tests: `app/test_chat.py`, `web/src/__tests__/e2e.test.ts`.
+- **Not done yet:** HTTPS for phones (needed for the browser crypto), password reset, claim flow for imported
+  creators, the AI "Generează plasarea" step (Nano Banana).

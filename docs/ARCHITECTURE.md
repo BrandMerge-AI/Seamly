@@ -23,7 +23,7 @@ JPEG and 480p chunks cross the network.
 | Wan 2.1 VACE inpainting, chained windows | heavy node | `radu_heavy_node_16gb_vram/vace_runner.py` |
 | Tracked product composite (exact logo; real brands on real footage) — not routed yet | gateway | `raul_gateway_8gb/object_compositor.py` |
 | Occlusion for the composite: person matting (Robust Video Matting) + Depth Anything V2 Small for any closer object; shot/jump-cut detection | gateway | `raul_gateway_8gb/person_mask.py` |
-| Website (landing, Studio → gateway API, Agent AI brief chat, discover, profile, login via the platform API on :8002); see `web/README.md` | browser | `web/` |
+| Website (landing, Studio → gateway API, Agent AI brief chat, discover, profile, login via the platform API on :8002, end-to-end encrypted sponsor↔creator chat with a Studio brief, see `docs/CHAT.md`); see `web/README.md` | browser | `web/` |
 | Presentation video (Remotion, built from site screenshots + the demo clip); see `presentation/README.md` | render on any PC | `presentation/` |
 | Creator & company import (YouTube crawl → unclaimed partner / brand profiles); see `docs/CREATOR_IMPORT.md` | any PC | `app/creator_import.py` |
 | One-command round-product placement (lathe 3D + anchor tracking + occlusion + motion blur + tone match) | CLI | `tools/place_round_product.py` |

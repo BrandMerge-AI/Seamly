@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, Menu, Sparkles, X, Building2, Users } from 'lucide-react';
+import { ChevronDown, Menu, MessageCircle, Sparkles, X, Building2, Users } from 'lucide-react';
 import { SeamlyLogo } from './SeamlyLogo';
 import { useAuth } from '../context/AuthContext';
+import { useUnreadCount } from '../lib/chatApi';
 
 const links = [
   { to: '/#cum', label: 'Cum funcționează', match: (p: string, h: string) => p === '/' && h === '#cum' },
@@ -28,6 +29,7 @@ export const Navbar: React.FC = () => {
   const { pathname, hash } = useLocation();
   const { session, logout } = useAuth();
   const me = session?.user;
+  const unread = useUnreadCount(Boolean(me));
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const [discOpen, setDiscOpen] = useState(false);
@@ -134,8 +136,13 @@ export const Navbar: React.FC = () => {
         <div className="ml-auto lg:ml-2 flex items-center gap-1.5">
           {me ? (
             <>
+              <Link to="/mesaje" aria-label={unread ? `Mesaje, ${unread} necitite` : 'Mesaje'} aria-current={pathname.startsWith('/mesaje') ? 'page' : undefined}
+                className={`${pill} text-[var(--muted)] hover:text-[var(--ink)] hover:bg-white/[.06]`}>
+                <MessageCircle className="h-4 w-4" aria-hidden="true" /><span className="hidden xl:inline">Mesaje</span>
+                {unread > 0 && <span aria-hidden="true" className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--pink)] text-white text-[0.65rem] font-bold grid place-items-center">{unread > 9 ? '9+' : unread}</span>}
+              </Link>
               <button type="button" onClick={logout} className={`${pill.replace('inline-flex', 'hidden sm:inline-flex')} whitespace-nowrap text-[var(--muted)] hover:text-[var(--ink)] hover:bg-white/[.06]`}>Ieși din cont</button>
-              <Link to="/profil" className="btn btn-primary btn-shine !min-h-[42px] !px-4 sm:!px-5 text-sm whitespace-nowrap max-w-[14rem] truncate">{me.role === 'brand' ? me.company || me.name : me.name}</Link>
+              <Link to="/profil" className="btn btn-primary btn-shine !min-h-[42px] !px-4 sm:!px-5 text-sm whitespace-nowrap max-w-[6.5rem] sm:max-w-[14rem]"><span className="truncate">{me.role === 'brand' ? me.company || me.name : me.name}</span></Link>
             </>
           ) : (
             <>

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BadgeCheck, MapPin, Sparkles, Wand2, Users } from 'lucide-react';
 import { PageShell } from '../components/layout/PageShell';
+import { useAuth } from '../context/AuthContext';
 import { DiscoverToolbar } from '../components/discover/DiscoverToolbar';
 import { Avatar, DiscoverGrid, LiftCard, Stat } from '../components/discover/DiscoverGrid';
 import { PAGE, formatCount, gradientFor, initialsOf, isUnclaimed, usePlatformList, type PartnerCard } from '../data/platform';
@@ -19,7 +20,7 @@ const TIERS = [
 const PLATFORM_NAMES: Record<string, string> = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube', facebook: 'Facebook' };
 const isRo = (c: PartnerCard) => /rom[aâ]nia/i.test(c.profile.location);
 
-const CreatorCard: React.FC<{ c: PartnerCard }> = ({ c }) => {
+const CreatorCard: React.FC<{ c: PartnerCard; canContact: boolean }> = ({ c, canContact }) => {
   const { user: u, profile: p } = c;
   const ins = p.insights ?? {};
   const unclaimed = isUnclaimed(u);
@@ -50,9 +51,13 @@ const CreatorCard: React.FC<{ c: PartnerCard }> = ({ c }) => {
         {(ins.regular_advertisers ?? []).slice(0, 3).map(a => <span key={a} className="chip" title="Apare în 2+ clipuri recente">cu {a}</span>)}
       </div>
       <div className="relative mt-auto flex gap-2 pt-1">
-        <Link to="/agent" className="btn btn-primary flex-1 !px-3" aria-label={`Propune colaborare lui ${u.display_name}`}>
-          <Sparkles className="h-4 w-4" aria-hidden="true" /> Propune colaborare
-        </Link>
+        {canContact ? (
+          <Link to={`/mesaje?cu=${u.id}`} className="btn btn-primary flex-1 !px-3" aria-label={`Scrie-i lui ${u.display_name}`}>
+            <Sparkles className="h-4 w-4" aria-hidden="true" /> Propune colaborare
+          </Link>
+        ) : (
+          <span className="btn btn-ghost flex-1 !px-3 opacity-60 cursor-not-allowed" title="Conversațiile sunt între un sponsor și un creator">Doar pentru sponsori</span>
+        )}
         <Link to="/studio" state={{ creator: u.handle_or_company }} className="btn btn-ghost !px-3" aria-label={`Testează o plasare în Studio pe un clip de ${u.display_name}`}>
           <Wand2 className="h-4 w-4" aria-hidden="true" /> Studio
         </Link>
@@ -63,6 +68,8 @@ const CreatorCard: React.FC<{ c: PartnerCard }> = ({ c }) => {
 
 export const DiscoverCreatorsPage: React.FC = () => {
   const { items: all, ready, error } = usePlatformList<PartnerCard>('/partners');
+  const { session } = useAuth();
+  const canContact = !session || session.user.role === 'brand'; // logged out: the link leads through login
   const [search, setSearch] = useState('');
   const [niche, setNiche] = useState('all');
   const [zone, setZone] = useState('all');
@@ -135,7 +142,7 @@ export const DiscoverCreatorsPage: React.FC = () => {
         <DiscoverGrid
           items={items.slice(0, shown)}
           getKey={c => String(c.user.id)}
-          render={c => <CreatorCard c={c} />}
+          render={c => <CreatorCard c={c} canContact={canContact && String(c.user.id) !== session?.user.id} />}
           ready={ready}
           label="Creatori"
           emptyTitle={error ? 'Serverul platformei nu răspunde' : 'Niciun creator pentru combinația aleasă'}

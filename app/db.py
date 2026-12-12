@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -8,7 +9,8 @@ from sqlmodel import Field, Session, SQLModel, create_engine
 from shared.schemas import EditTier, JobStatus
 
 ROOT = Path(__file__).resolve().parents[1]
-engine = create_engine(f"sqlite:///{ROOT / 'seamly.db'}", connect_args={"check_same_thread": False})
+engine = create_engine(f"sqlite:///{os.environ.get('SEAMLY_DB') or ROOT / 'seamly.db'}",  # SEAMLY_DB: tests
+                       connect_args={"check_same_thread": False})
 
 
 def _now() -> datetime:
@@ -50,18 +52,24 @@ class User(SQLModel, table=True):
     bio: str = ""
     website: str = ""
     created_at: datetime = Field(default_factory=_now)
+    # End-to-end chat encryption (web/src/lib/e2e.ts): ECDH P-256 public key, and the private key encrypted in the
+    # browser with a key derived from the password. The server never sees the password or the private key.
+    public_key: str = ""
+    encrypted_private_key: str = ""
 
 
 class UserPublic(SQLModel):
-    """Safe public user representation (excludes password_hash)."""
+    """Safe public user representation: no password hash, no private key, email only for the account owner."""
     id: int
-    email: str
+    email: str = Field(default="", description="empty unless it is your own account")
     role: SenderRole
     display_name: str
     handle_or_company: str
     avatar_url: str
     bio: str
     website: str
+    unclaimed: bool = Field(default=False, description="imported profile nobody has claimed yet")
+    public_key: str = ""
     created_at: datetime
 
 
@@ -153,6 +161,11 @@ class Project(SQLModel, table=True):
     partner_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     campaign_id: int | None = Field(default=None, foreign_key="campaigns.id", index=True)
     created_at: datetime = Field(default_factory=_now)
+    # Chat (app/chat_routes.py): the sponsor's Studio brief and how far each side has read
+    brief: dict = Field(default_factory=dict, sa_column=Column(JSON),
+                        description="{requirements, product, placement, assets: [{url, name}], video: {url, name}}")
+    brand_read_id: int = 0
+    partner_read_id: int = 0
 
 
 class CollaborationProposal(SQLModel, table=True):
@@ -177,6 +190,8 @@ class Message(SQLModel, table=True):
     sender_user_id: int | None = Field(default=None, foreign_key="users.id")
     content: str
     timestamp_ref: float | None = Field(default=None, description="Video time (s) the message refers to")
+    kind: str = Field(default="text", description="text | brief | asset (sponsor photo) | video (creator upload)")
+    attachment_url: str | None = None
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -227,12 +242,16 @@ def init_db():
             "brand_id": "INTEGER REFERENCES users(id)",
             "partner_id": "INTEGER REFERENCES users(id)",
             "campaign_id": "INTEGER REFERENCES campaigns(id)",
+            "brief": "JSON", "brand_read_id": "INTEGER NOT NULL DEFAULT 0", "partner_read_id": "INTEGER NOT NULL DEFAULT 0",
         })
-        _ensure_columns(c, "messages", {"sender_user_id": "INTEGER REFERENCES users(id)"})
+        _ensure_columns(c, "messages", {"sender_user_id": "INTEGER REFERENCES users(id)",
+                                        "kind": "VARCHAR NOT NULL DEFAULT 'text'", "attachment_url": "VARCHAR"})
         _ensure_columns(c, "campaigns", {"placement_mode": "VARCHAR NOT NULL DEFAULT 'surface_object'",
                                          "product_real_height_cm": "FLOAT"})
         _ensure_columns(c, "edit_jobs", {"driver_used": "VARCHAR", "qa": "JSON"})
         _ensure_columns(c, "partner_profiles", {"insights": "JSON"})
+        _ensure_columns(c, "users", {"public_key": "VARCHAR NOT NULL DEFAULT ''",
+                                     "encrypted_private_key": "VARCHAR NOT NULL DEFAULT ''"})
 
 
 def get_session():

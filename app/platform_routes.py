@@ -149,9 +149,19 @@ def _require_partner(s: Session, user_id: int) -> tuple[User, PartnerProfile]:
     return u, prof
 
 
-def _check_owner_if_authed(actor: User | None, owner_id: int):
-    if actor is not None and actor.id != owner_id:
+def _require_owner(actor: User | None, owner_id: int):
+    """Only the logged-in owner may change an account's data (anonymous edits were possible before 2026-12-13)."""
+    if actor is None:
+        raise HTTPException(401, "authentication required (pass Authorization: Bearer <token>)")
+    if actor.id != owner_id:
         raise HTTPException(403, "cannot modify another user's profile")
+
+
+def _require_party(actor: User | None, *user_ids: int | None):
+    if actor is None:
+        raise HTTPException(401, "authentication required (pass Authorization: Bearer <token>)")
+    if actor.id not in user_ids:
+        raise HTTPException(403, "only the brand or creator involved can do this")
 
 
 def _require_brand(s: Session, user_id: int) -> tuple[User, BrandProfile]:
@@ -223,7 +233,7 @@ def get_brand(user_id: int, s: Session = Depends(get_session)):
 def update_brand_profile(user_id: int, body: BrandProfileUpdate,
                          actor: User | None = Depends(current_user_optional),
                          s: Session = Depends(get_session)):
-    _check_owner_if_authed(actor, user_id)
+    _require_owner(actor, user_id)
     u, bprof = _require_brand(s, user_id)
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(bprof, k, v)
@@ -336,7 +346,7 @@ def get_partner(user_id: int, s: Session = Depends(get_session)):
 def update_partner_profile(user_id: int, body: PartnerProfileUpdate,
                            actor: User | None = Depends(current_user_optional),
                            s: Session = Depends(get_session)):
-    _check_owner_if_authed(actor, user_id)
+    _require_owner(actor, user_id)
     u, prof = _require_partner(s, user_id)
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(prof, k, v)
@@ -397,7 +407,7 @@ async def _upsert_social(s: Session, user_id: int, raw_input: str, platform: Soc
 async def connect_or_sync_social(user_id: int, body: SocialConnectBody,
                                  actor: User | None = Depends(current_user_optional),
                                  s: Session = Depends(get_session)):
-    _check_owner_if_authed(actor, user_id)
+    _require_owner(actor, user_id)
     u, _ = _require_partner(s, user_id)
     raw = (body.url or body.handle).strip()
     await _upsert_social(s, user_id, raw, body.platform, body.followers, body.avg_views, body.engagement_rate)
@@ -412,7 +422,7 @@ async def connect_or_sync_social(user_id: int, body: SocialConnectBody,
 async def connect_social_links_bulk(user_id: int, body: SocialBulkLinksBody,
                                     actor: User | None = Depends(current_user_optional),
                                     s: Session = Depends(get_session)):
-    _check_owner_if_authed(actor, user_id)
+    _require_owner(actor, user_id)
     u, _ = _require_partner(s, user_id)
     links = [lnk.strip() for lnk in body.links if lnk.strip()]
     parsed = [parse_social_input(lnk) for lnk in links]
@@ -441,7 +451,7 @@ async def connect_social_links_bulk(user_id: int, body: SocialBulkLinksBody,
              summary="Refresh stats across all connected social platforms for a partner")
 async def refresh_all_socials(user_id: int, actor: User | None = Depends(current_user_optional),
                               s: Session = Depends(get_session)):
-    _check_owner_if_authed(actor, user_id)
+    _require_owner(actor, user_id)
     u, _ = _require_partner(s, user_id)
     accs = s.exec(select(SocialAccount).where(SocialAccount.user_id == user_id)).all()
     for acc in accs:
@@ -460,7 +470,7 @@ async def refresh_all_socials(user_id: int, actor: User | None = Depends(current
                summary="Unlink a social account and recalculate partner totals")
 def delete_social(user_id: int, account_id: int, actor: User | None = Depends(current_user_optional),
                   s: Session = Depends(get_session)):
-    _check_owner_if_authed(actor, user_id)
+    _require_owner(actor, user_id)
     u, _ = _require_partner(s, user_id)
     acc = s.get(SocialAccount, account_id)
     if not acc or acc.user_id != user_id:
@@ -509,6 +519,7 @@ def create_campaign(body: CampaignCreate, actor: User | None = Depends(current_u
     bid = body.brand_id or (actor.id if actor and actor.role == SenderRole.BRAND else None)
     if not bid:
         raise HTTPException(422, "brand_id required (or authenticate as a brand user)")
+    _require_owner(actor, bid)
     brand = s.get(User, bid)
     if not brand or brand.role != SenderRole.BRAND:
         raise HTTPException(404, "brand user not found")
@@ -546,9 +557,11 @@ def get_campaign(campaign_id: int, s: Session = Depends(get_session)):
 
 
 @router.patch("/campaigns/{campaign_id}/status", response_model=Campaign, tags=["campaigns"])
-def set_campaign_status(campaign_id: int, body: CampaignStatusBody, s: Session = Depends(get_session)):
+def set_campaign_status(campaign_id: int, body: CampaignStatusBody,
+                        actor: User | None = Depends(current_user_optional), s: Session = Depends(get_session)):
     if not (c := s.get(Campaign, campaign_id)):
         raise HTTPException(404, "campaign not found")
+    _require_owner(actor, c.brand_id)
     c.status = body.status
     s.add(c); s.commit(); s.refresh(c)
     return c
@@ -606,6 +619,7 @@ def create_proposal(body: ProposalCreate, actor: User | None = Depends(current_u
     pid = body.partner_id or (actor.id if actor and actor.role == SenderRole.PARTNER else None)
     if not bid or not pid:
         raise HTTPException(422, "brand_id and partner_id are required")
+    _require_party(actor, bid, pid)
 
     brand, partner = s.get(User, bid), s.get(User, pid)
     if not brand or brand.role != SenderRole.BRAND:
@@ -613,7 +627,7 @@ def create_proposal(body: ProposalCreate, actor: User | None = Depends(current_u
     if not partner or partner.role != SenderRole.PARTNER:
         raise HTTPException(404, "partner user not found")
 
-    init_role = body.initiated_by or (actor.role if actor else SenderRole.PARTNER)
+    init_role = actor.role
     p = CollaborationProposal(
         campaign_id=body.campaign_id, brand_id=bid, partner_id=pid,
         initiated_by=init_role, pitch=body.pitch, proposed_rate_usd=body.proposed_rate_usd,
@@ -625,9 +639,13 @@ def create_proposal(body: ProposalCreate, actor: User | None = Depends(current_u
 
 @router.post("/proposals/{proposal_id}/accept", response_model=ProposalAcceptOut, tags=["campaigns"],
              summary="Accept a proposal/invite and automatically create its linked AI Video Project")
-def accept_proposal(proposal_id: int, s: Session = Depends(get_session)):
+def accept_proposal(proposal_id: int, actor: User | None = Depends(current_user_optional),
+                    s: Session = Depends(get_session)):
     if not (p := s.get(CollaborationProposal, proposal_id)):
         raise HTTPException(404, "proposal not found")
+    _require_party(actor, p.brand_id, p.partner_id)
+    if actor.role == p.initiated_by:
+        raise HTTPException(403, "the other side accepts a proposal")
     if p.project_id and (existing := s.get(Project, p.project_id)):
         p.status = ProposalStatus.ACCEPTED
         s.add(p); s.commit(); s.refresh(p)
@@ -657,9 +675,11 @@ def accept_proposal(proposal_id: int, s: Session = Depends(get_session)):
 
 
 @router.post("/proposals/{proposal_id}/decline", response_model=CollaborationProposal, tags=["campaigns"])
-def decline_proposal(proposal_id: int, s: Session = Depends(get_session)):
+def decline_proposal(proposal_id: int, actor: User | None = Depends(current_user_optional),
+                     s: Session = Depends(get_session)):
     if not (p := s.get(CollaborationProposal, proposal_id)):
         raise HTTPException(404, "proposal not found")
+    _require_party(actor, p.brand_id, p.partner_id)
     p.status = ProposalStatus.DECLINED
     s.add(p); s.commit(); s.refresh(p)
     return p

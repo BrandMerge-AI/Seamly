@@ -24,6 +24,7 @@ from shared.schemas import VACE_FRAMES, BBox, EditTier, JobStatus  # noqa: E402
 from slicer import probe  # noqa: E402
 
 from .auth import current_user_optional, router as auth_router, to_public  # noqa: E402
+from .chat_routes import router as chat_router  # noqa: E402
 from .db import EditJob, Message, Project, SenderRole, User, UserPublic, VideoVersion, get_session, init_db  # noqa: E402
 from .pipeline import STORAGE, process_edit, process_upload, project_dir, to_path, to_url  # noqa: E402
 from .platform_routes import router as platform_router  # noqa: E402
@@ -45,12 +46,14 @@ app = FastAPI(title="Seamly API", lifespan=lifespan,
               description="Brand x creator collaboration platform & 4K AI video engine. "
                           "Includes JWT auth (`/auth/*`), influencer directory & multi-platform social stats "
                           "(`/partners/*`), brand campaigns & proposals (`/campaigns`, `/proposals`), and "
-                          "collaborative AI video workspaces (`/projects/*`).")
+                          "collaborative AI video workspaces (`/projects/*`), and creator <-> sponsor chat with a Studio "
+                          "brief (`/chat/*`).")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/storage", StaticFiles(directory=STORAGE), name="storage")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(auth_router)
 app.include_router(platform_router)
+app.include_router(chat_router)
 
 
 @app.get("/", include_in_schema=False)
@@ -106,8 +109,11 @@ class ProjectDetail(SQLModel):
     active_jobs: list[EditJob]
 
 
-def _project(s: Session, project_id: int) -> Project:
-    if not (p := s.get(Project, project_id)):
+def _project(s: Session, project_id: int, actor: User | None) -> Project:
+    """A project with a brand or creator attached (every chat conversation) is private to them; ownerless demo
+    projects stay open for the Studio demo."""
+    p = s.get(Project, project_id)
+    if not p or ((p.brand_id or p.partner_id) and (actor is None or actor.id not in (p.brand_id, p.partner_id))):
         raise HTTPException(404, "project not found")
     return p
 
@@ -144,6 +150,8 @@ async def gateway_health():
 def create_project(body: ProjectCreate, actor: User | None = Depends(current_user_optional),
                    s: Session = Depends(get_session)):
     data = body.model_dump()
+    if (data["brand_id"] or data["partner_id"]) and (actor is None or actor.id not in (data["brand_id"], data["partner_id"])):
+        raise HTTPException(403, "you can only create projects you take part in")
     if actor:
         if actor.role == SenderRole.BRAND and data["brand_id"] is None:
             data["brand_id"] = actor.id
@@ -167,6 +175,11 @@ def list_projects(user_id: int | None = None, brand_id: int | None = None, partn
         q = q.where(Project.brand_id == brand_id)
     if partner_id:
         q = q.where(Project.partner_id == partner_id)
+    # private projects (with a brand or creator) only for those two; ownerless demo projects for everyone
+    mine_or_open = (Project.brand_id.is_(None)) & (Project.partner_id.is_(None))
+    if actor:
+        mine_or_open |= (Project.brand_id == actor.id) | (Project.partner_id == actor.id)
+    q = q.where(mine_or_open)
 
     out = []
     for p in s.exec(q).all():
@@ -189,8 +202,9 @@ def list_projects(user_id: int | None = None, brand_id: int | None = None, partn
 
 
 @app.get("/projects/{project_id}", response_model=ProjectDetail, tags=["projects"])
-def get_project(project_id: int, s: Session = Depends(get_session)):
-    p = _project(s, project_id)
+def get_project(project_id: int, actor: User | None = Depends(current_user_optional),
+                s: Session = Depends(get_session)):
+    p = _project(s, project_id, actor)
     where = lambda m: m.project_id == project_id  # noqa: E731
     return ProjectDetail(
         project=p,
@@ -208,7 +222,7 @@ async def upload(project_id: int, bg: BackgroundTasks, video: UploadFile = File(
                  sender_role: SenderRole = Form(SenderRole.PARTNER),
                  actor: User | None = Depends(current_user_optional),
                  s: Session = Depends(get_session)):
-    _project(s, project_id)
+    _project(s, project_id, actor)
     role = actor.role if actor else sender_role
     n = (s.exec(select(func.max(VideoVersion.version_num)).where(VideoVersion.project_id == project_id)).one() or 0) + 1
     dest = project_dir(project_id) / f"v{n}_source.mp4"
@@ -233,8 +247,8 @@ async def upload(project_id: int, bg: BackgroundTasks, video: UploadFile = File(
 @app.post("/projects/{project_id}/messages", response_model=Message, tags=["chat"])
 def post_message(project_id: int, body: MessageCreate, actor: User | None = Depends(current_user_optional),
                  s: Session = Depends(get_session)):
-    _project(s, project_id)
-    role = body.sender_role or (actor.role if actor else None)
+    _project(s, project_id, actor)
+    role = actor.role if actor else body.sender_role
     if not role:
         raise HTTPException(422, "sender_role required when not authenticated")
     m = Message(project_id=project_id, sender_role=role, sender_user_id=actor.id if actor else None,
@@ -266,8 +280,9 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
                       use_lathe: bool = Form(
                           False,
                           description="Tier 3 option: wrap a round bottle/can photo onto a 3D cylindrical lathe"),
+                      actor: User | None = Depends(current_user_optional),
                       s: Session = Depends(get_session)):
-    _project(s, project_id)
+    _project(s, project_id, actor)
     base = s.exec(select(VideoVersion).where(VideoVersion.project_id == project_id, VideoVersion.proxy_url.is_not(None))
                   .order_by(VideoVersion.version_num.desc())).first()
     if not base or not base.proxy_url:
@@ -340,17 +355,20 @@ async def create_edit(project_id: int, bg: BackgroundTasks,
 
 @app.get("/jobs/{job_id}", response_model=EditJob, tags=["edits"],
          summary="Poll: uploading -> analyzing -> ready (uploads); rendering -> ready (edits); or failed")
-def get_job(job_id: int, s: Session = Depends(get_session)):
+def get_job(job_id: int, actor: User | None = Depends(current_user_optional), s: Session = Depends(get_session)):
     if not (job := s.get(EditJob, job_id)):
         raise HTTPException(404, "job not found")
+    _project(s, job.project_id, actor)
     return job
 
 
 @app.post("/versions/{version_id}/approve", response_model=VideoVersion, tags=["videos"],
           summary="Mark a version approved (un-approves the project's other versions)")
-def approve(version_id: int, body: Approve, s: Session = Depends(get_session)):
+def approve(version_id: int, body: Approve, actor: User | None = Depends(current_user_optional),
+            s: Session = Depends(get_session)):
     if not (v := s.get(VideoVersion, version_id)):
         raise HTTPException(404, "version not found")
+    _project(s, v.project_id, actor)
     for other in s.exec(select(VideoVersion).where(VideoVersion.project_id == v.project_id)).all():
         other.is_approved = other.id == v.id
         s.add(other)
@@ -362,9 +380,11 @@ def approve(version_id: int, body: Approve, s: Session = Depends(get_session)):
 
 @app.post("/versions/{version_id}/reject", response_model=VideoVersion, tags=["videos"],
           summary="Mark a version rejected and log it (with an optional reason) in the project chat")
-def reject(version_id: int, body: Reject, s: Session = Depends(get_session)):
+def reject(version_id: int, body: Reject, actor: User | None = Depends(current_user_optional),
+           s: Session = Depends(get_session)):
     if not (v := s.get(VideoVersion, version_id)):
         raise HTTPException(404, "version not found")
+    _project(s, v.project_id, actor)
     v.is_rejected, v.is_approved = True, False
     s.add(v)
     _log(s, v.project_id, body.sender_role, f"Rejected v{v.version_num}" + (f": {body.reason}" if body.reason else ""))

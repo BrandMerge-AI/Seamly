@@ -8,6 +8,7 @@ import { DiscoverBrandsPage } from './pages/DiscoverBrandsPage';
 import { DiscoverCreatorsPage } from './pages/DiscoverCreatorsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { LoginPage } from './pages/LoginPage';
+import { MessagesPage } from './pages/MessagesPage';
 
 export function App() {
   return (
@@ -21,6 +22,8 @@ export function App() {
           <Route path="/descopera/creatori" element={<DiscoverCreatorsPage />} />
           <Route path="/profil" element={<ProfilePage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/mesaje" element={<ProtectedAgentRoute><MessagesPage /></ProtectedAgentRoute>} />
+          <Route path="/mesaje/:id" element={<ProtectedAgentRoute><MessagesPage /></ProtectedAgentRoute>} />
           <Route path="/agent" element={<ProtectedAgentRoute><AgentPage /></ProtectedAgentRoute>} />
           <Route path="/agent/:conversationId" element={<ProtectedAgentRoute><AgentPage /></ProtectedAgentRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />

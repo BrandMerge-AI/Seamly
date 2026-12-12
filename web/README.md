@@ -1,7 +1,7 @@
 # Seamly web
 
 The site: landing page, **Studio** (upload a video → sponsor & audience → live pipeline progress → before/after),
-**Agent AI** (chat that builds a placement brief and sends it to Studio), discover brands/creators (real profiles from the platform API on :8002, see `docs/CREATOR_IMPORT.md`), profile, login.
+**Agent AI** (chat that builds a placement brief and sends it to Studio), discover brands/creators (real profiles from the platform API on :8002, see `docs/CREATOR_IMPORT.md`), profile, login, **Mesaje** (end-to-end encrypted sponsor↔creator chat with a Studio brief, see `docs/CHAT.md`; the browser crypto needs `localhost` or HTTPS).
 Merged from two iterations (the React agent app + the static site, whose look won). No payments, budgets or prices.
 
 ## Run
@@ -40,5 +40,6 @@ npx vitest run     # 13 tests
 | `src/components/home/` | landing sections, before/after slider |
 | `src/components/studio/` | Studio steps, gateway bar |
 | `src/components/agent/`, `src/services/`, `src/hooks/` | Agent AI chat, mock stream, persistence, brief extraction |
+| `src/pages/MessagesPage.tsx`, `src/components/chat/`, `src/lib/chatApi.ts`, `src/lib/e2e.ts` | Sponsor↔creator chat, Studio brief panel, chat API client, end-to-end encryption |
 | `src/lib/` | gateway client + types (copies of `../frontend_contract/`, with fixes) |
 | `src/index.css` | design tokens (`--pink`, `--green`, `--grad`, …) and shared classes (`.glass`, `.btn`, `.card`, …) |
