@@ -30,6 +30,15 @@ Gateway (:8000) → heavy node (:8001) → LM Studio, on one laptop over localho
 | Sponsor PNG transparency became black in the Wan reference image | Composited on white (diffusers' reference canvas) |
 | Short last window padded with copies; non-4k+1 windows cut instead of padded | Even full-length windows; pad up to 4k+1 |
 
+## Website (2026-12-12 evening)
+
+`web/` merges the two site iterations (React agent app + static site; the static site's look). Payments, budgets,
+escrow and prices are removed everywhere. Studio is wired to the gateway API (upload, sponsors, jobs, SSE + polling,
+result videos) with a demo mode that plays the Coca-Cola render when the gateway is offline. Build + 13 tests pass.
+Checked against the live gateway: upload, brand-safety check (98) and plan work; the render step failed because the
+heavy node on :8001 was restarted mid-job by another session. No cancel endpoint on the gateway: "Anulează" only
+stops following the job. `seamly-web/` (a separate attempt, not merged) is not part of this.
+
 ## Known limits
 
 - **Background placements can still cover the presenter in preview mode.** Qwen3-VL-8B names the right
