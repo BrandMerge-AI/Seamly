@@ -29,10 +29,14 @@ npm ci
 # 1. screenshots: start the site first (cd ../web; npm run dev), then
 npm run capture            # writes public/shots/*.png (git-ignored)
 # 2. the demo clip
-Copy-Item ..\web\public\demo\compare.mp4 public\compare.mp4
+# phone-size halves of the demo clip (used by the before/after scenes)
+ffmpeg -i ..\web\public\demo\compare.mp4 -vf "crop=720:1280:0:0,scale=500:888" -an public\before.mp4
+ffmpeg -i ..\web\public\demo\compare.mp4 -vf "crop=720:1280:720:0,scale=500:888" -an public\after.mp4
+# music: copy the track to public\music.mp3 (git-ignored)
 # 3. preview / render
 npm run studio             # live preview in the browser
-npm run render             # out/seamly-presentation.mp4
+npm run render             # out/seamly-presentation.mp4 (needs plenty of free memory)
+bash scripts/render-chunks.sh  # low-memory alternative: resumable 150-frame chunks, then FFmpeg adds the music
 ```
 
 - `--concurrency=2` keeps memory use low (the laptop also runs the heavy node and LM Studio).

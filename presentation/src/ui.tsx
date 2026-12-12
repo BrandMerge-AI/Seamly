@@ -119,16 +119,17 @@ export const BrowserFrame: React.FC<{ width: number; url?: string; children: Rea
 );
 
 export const Shot: React.FC<{ name: string; style?: React.CSSProperties }> = ({ name, style }) => (
-  <Img src={staticFile(`shots/${name}.png`)} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', ...style }} />
+  <Img src={staticFile(`shots/${name}.jpg`)} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', ...style }} />
 );
 
 /**
- * One half of public/compare.mp4 (left = original, right = AI). Both halves come from the same file, and Remotion
- * extracts the exact frame for every element, so a before/after split is frame-locked.
+ * One half of the demo clip: public/before.mp4 / after.mp4 are the halves of web/public/demo/compare.mp4, pre-cut at
+ * phone size (README) so the render fits in little memory. Remotion extracts the exact frame for every element, so a
+ * before/after split stays frame-locked.
  */
 export const Half: React.FC<{ side: 'before' | 'after'; w: number; h: number; startFrom?: number; style?: React.CSSProperties }> = ({ side, w, h, startFrom = 0, style }) => (
   <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', ...style }}>
-    <OffthreadVideo src={staticFile('compare.mp4')} muted startFrom={startFrom} style={{ position: 'absolute', top: 0, left: side === 'before' ? 0 : -w, width: w * 2, height: h, objectFit: 'fill' }} />
+    <OffthreadVideo src={staticFile(`${side}.mp4`)} muted startFrom={startFrom} style={{ width: w, height: h, objectFit: 'cover' }} />
   </div>
 );
 

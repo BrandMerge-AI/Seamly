@@ -1,5 +1,5 @@
 // Screenshots of the running site (npm run dev in web/, port 5173) for the presentation video.
-// Headless Edge via the Chrome DevTools Protocol, 1440x900 at 2x. Output: public/shots/*.png
+// Headless Edge via the Chrome DevTools Protocol, 1440x900. Output: public/shots/*.jpg (kept small: the render runs in tight memory)
 // Usage: node scripts/capture.mjs [baseUrl]
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -31,19 +31,19 @@ const send = (method, params = {}) => new Promise((r) => { const i = ++id; pendi
 const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
 const go = async (path, wait = 2500) => { await send('Page.navigate', { url: BASE + path }); await sleep(wait); };
 const shot = async (name, fullPage = false) => {
-  const params = { format: 'png' };
+  const params = { format: 'jpeg', quality: 92 };
   if (fullPage) {
     const h = await js('document.documentElement.scrollHeight');
     Object.assign(params, { captureBeyondViewport: true, clip: { x: 0, y: 0, width: W, height: h, scale: 1 } });
   }
   const r = await send('Page.captureScreenshot', params);
-  writeFileSync(OUT + name + '.png', Buffer.from(r.result.data, 'base64'));
+  writeFileSync(OUT + name + '.jpg', Buffer.from(r.result.data, 'base64'));
   console.log('saved', name);
 };
 const scrollTo = async (sel, block = 'start') => { await js(`document.querySelector('${sel}')?.scrollIntoView({block:'${block}'})`); await sleep(1800); };
 const click = (text) => js(`[...document.querySelectorAll('button,a')].find(b => b.textContent.includes(${JSON.stringify(text)}))?.click()`);
 
-await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: false });
+await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
 
 // A demo brand session so /agent and /profil open without the auth API (offline keeps the cached session).
 await go('/', 500);
