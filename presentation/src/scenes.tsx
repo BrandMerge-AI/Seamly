@@ -143,7 +143,7 @@ export const Platform: React.FC = () => {
       <div style={{ position: 'absolute', left: (1920 - FW) / 2, top: 210, perspective: 2000 }}>
         <div style={{ transform: `rotateX(${tilt}deg)`, transformOrigin: '50% 0%' }}>
           <BrowserFrame width={FW}>
-            <Img src={staticFile('shots/home-full.png')} style={{ position: 'absolute', left: 0, top: -y, width: FW, height: imgH }} />
+            <Img src={staticFile('shots/home-full.jpg')} style={{ position: 'absolute', left: 0, top: -y, width: FW, height: imgH }} />
           </BrowserFrame>
         </div>
       </div>

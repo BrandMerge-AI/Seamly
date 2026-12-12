@@ -41,7 +41,7 @@ bash scripts/render-chunks.sh  # low-memory alternative: resumable 150-frame chu
 
 - `--concurrency=2` keeps memory use low (the laptop also runs the heavy node and LM Studio).
 - Fonts load from Fontshare / Google Fonts at render time, so rendering needs internet.
-- No soundtrack yet: add one with `<Audio src={staticFile('music.mp3')} />` in `src/Video.tsx` once there is a
-  track the team has rights to.
+- Soundtrack: `public/music.mp3` (git-ignored; the organisers allowed any music), started 30.25 s in
+  (`MUSIC_START` in `src/Video.tsx`) so the drop lands on the before/after sweep; fades in and out.
 - Licence: Remotion is free for individuals and companies of up to 3 people; larger teams need a company licence
   (https://www.remotion.dev/docs/license).
