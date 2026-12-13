@@ -27,13 +27,13 @@ export function saveGatewayUrl(url: string): void {
 
 /** Friendly Romanian labels for the gateway's real stage enum (gateway_server.py `_emit_progress`). */
 export const STAGE_LABELS: Record<Stage, { label: string; hint: string }> = {
-  queued: { label: 'În coadă', hint: 'Jobul așteaptă un slot pe gateway' },
+  queued: { label: 'În coadă', hint: 'Pregătim procesarea clipului' },
   audience_matching: { label: 'Potrivire sponsor–public', hint: 'Alegem brandul potrivit audienței' },
   scene_analysis: { label: 'Analiză scenă', hint: 'Cadre, tăieturi de scenă, vorbire' },
-  vlm_compliance_and_planning: { label: 'Siguranță brand & alegere loc', hint: 'VLM verifică riscurile și alege suprafața' },
-  grounded_sam2_masking: { label: 'Urmărire suprafață & ocluzie', hint: 'Mască video Grounded-SAM 2' },
-  cotracker3_2d_tracking: { label: 'Urmărire suprafață 2D', hint: 'CoTracker3, compoziție planară rapidă' },
-  wan21_vace_inpainting: { label: 'Compoziție generativă', hint: 'Cadre-cheie editate și animate cu lumina scenei' },
+  vlm_compliance_and_planning: { label: 'Siguranță brand & alegere loc', hint: 'Verificăm riscurile și alegem suprafața potrivită' },
+  grounded_sam2_masking: { label: 'Urmărire suprafață & ocluzie', hint: 'Detectăm suprafața și mișcarea' },
+  cotracker3_2d_tracking: { label: 'Urmărire suprafață 2D', hint: 'Urmărire suprafață și compoziție rapidă' },
+  wan21_vace_inpainting: { label: 'Compoziție generativă', hint: 'Integrăm produsul în lumina și mișcarea scenei' },
   realesrgan_differential_upscale: { label: 'Upscale diferențial', hint: 'Doar zona editată, peste cadrele originale' },
   audio_splice: { label: 'Reasamblare video', hint: 'Audio original 100% păstrat' },
   final_vlm_qa: { label: 'QA final', hint: 'Verificare vizuală post-render' },

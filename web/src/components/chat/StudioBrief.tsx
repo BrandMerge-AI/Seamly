@@ -158,7 +158,7 @@ export const StudioBrief: React.FC<{ conv: Conversation; onChange: (c: Conversat
             {running || busy === 'gen' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
             {running ? 'Se generează…' : b.result ? 'Generează din nou' : 'Generează plasarea'}
           </button>
-          <p className="text-xs text-[var(--dim)] -mt-3">Durează câteva minute. Primele 30 s din clip, cu Nano Banana 3 și Omni prin API-ul Gemini.</p>
+          <p className="text-xs text-[var(--dim)] -mt-3">Durează câteva minute.</p>
         </>
       )}
     </aside>

@@ -1122,7 +1122,7 @@ async def render_omni_video_edit(
 
     eff_win_sec = float(np.clip(window_sec or dispatcher.OMNI_EDIT_WINDOW_SEC or MAX_NATIVE_GEN_SEC, 3.0, float(MAX_NATIVE_GEN_SEC)))
 
-    _report(progress_cb, f"Detecting scene cuts across {info['duration']:.1f}s ({total_frames} frames)...")
+    _report(progress_cb, "Analizăm tăieturile de scenă...")
     shot_spans = await asyncio.to_thread(_stream_shots, proxy_slice_path, total_frames)
     raw_spans = [(a, b) for a, b in shot_spans if b - a >= MIN_SHOT_FRAMES]
     windows = _plan_windows(raw_spans, total_frames, fps, eff_win_sec)
@@ -1145,7 +1145,7 @@ async def render_omni_video_edit(
         edit_p = wd / f"nb_anchor_{idx_w:03d}_edited.png"
         await asyncio.to_thread(cv2.imwrite, str(orig_p), native_bgr[k])
         if idx_w == 0:
-            _report(progress_cb, f"Nano Banana 3 ({anchor_size}): rendering visual anchor 1/{len(anchor_indices)} (frame {k})...")
+            _report(progress_cb, f"Pregătim cadrul de referință 1/{len(anchor_indices)}...")
             prompt_k = (
                 f"Edit this video frame: {instruction.strip().rstrip('.')}. "
                 + ("Use the attached brand reference image(s) for the exact product shape, colours, logo, and crisp readable label typography. "
@@ -1166,7 +1166,7 @@ async def render_omni_video_edit(
             anchor_size = nb_res["image_size"]
             prev_iid = nb_res["interaction_id"] or None
         else:
-            _report(progress_cb, f"Nano Banana 3 ({anchor_size}): rendering visual anchor {idx_w + 1}/{len(anchor_indices)} (frame {k})...")
+            _report(progress_cb, f"Pregătim cadrul de referință {idx_w + 1}/{len(anchor_indices)}...")
             prompt_k = (
                 f"Apply the exact same brand placement to this new frame from the same video: {instruction.strip().rstrip('.')}. "
                 "The second image is the previous edited anchor frame; keep the product's exact look, size, logo, and physical placement "
@@ -1226,7 +1226,7 @@ async def render_omni_video_edit(
         async with win_sem:
             _report(
                 progress_cb,
-                f"Uploading window {eslot + 1}/{total_edit_wins} ({a / fps:.1f}s–{b / fps:.1f}s) to Gemini Files API...",
+                f"Pregătim segmentul video {eslot + 1}/{total_edit_wins}...",
             )
             await asyncio.to_thread(_slice_window_video_only, slice_path, info, a, b, win_src)
 
@@ -1238,8 +1238,7 @@ async def render_omni_video_edit(
                     )
                     _report(
                         progress_cb,
-                        f"Omni 1.2 Flash: editing uploaded video window {eslot + 1}/{total_edit_wins} "
-                        f"({a / fps:.1f}s–{b / fps:.1f}s / {info['duration']:.1f}s)...",
+                        f"Generăm segmentul video {eslot + 1}/{total_edit_wins}...",
                     )
                     edit_prompt = (
                         f"Edit the uploaded video: {instruction.strip().rstrip('.')}. "
@@ -1287,11 +1286,11 @@ async def render_omni_video_edit(
             raw_gen.unlink(missing_ok=True)
             part_clips[wi] = str(part_out)
             done_wins += 1
-            _report(progress_cb, f"Omni 1.2 Flash: completed video-edit window {done_wins}/{total_edit_wins}...")
+            _report(progress_cb, f"Segmentul video {done_wins}/{total_edit_wins} este gata...")
 
     await asyncio.gather(*(_edit_one_window(wi, a, b, ed) for wi, (a, b, ed) in enumerate(windows)))
 
-    _report(progress_cb, f"Stitching {len(part_clips)} conformed segment(s)...")
+    _report(progress_cb, "Asamblăm segmentele video...")
     await asyncio.to_thread(concat_mp4_demuxer, part_clips, out, wd / "v2v_parts_concat.txt")
 
     single_iid = next(iter(interaction_ids.values()), "") if (total_edit_wins == 1 and len(windows) == 1) else ""
@@ -1344,7 +1343,7 @@ async def render_omni_clip_edit(
     eff_win_sec = float(np.clip(window_sec if window_sec is not None else default_bridge_win, 5.0, float(MAX_NATIVE_GEN_SEC)))
     use_dual_keys = eff_win_sec <= float(MAX_DUAL_KEY_SEC) + 1e-3
 
-    _report(progress_cb, f"Detecting scene cuts across {info['duration']:.1f}s ({total_frames} frames)...")
+    _report(progress_cb, "Analizăm tăieturile de scenă...")
     shot_spans = await asyncio.to_thread(_stream_shots, proxy_slice_path, total_frames)
     raw_spans = [(a, b) for a, b in shot_spans if b - a >= MIN_SHOT_FRAMES]
     windows = _plan_windows(raw_spans, total_frames, fps, eff_win_sec)
@@ -1392,7 +1391,7 @@ async def render_omni_clip_edit(
     k0 = needed_indices[0]
     nb_aspect = dispatcher.closest_aspect_ratio(W, H)
     anchor_size = dispatcher.resolve_image_size(W, H)
-    _report(progress_cb, f"Nano Banana 3 ({anchor_size}): editing anchor keyframe 1/{len(needed_indices)} (frame {k0})...")
+    _report(progress_cb, f"Pregătim cadrul de referință 1/{len(needed_indices)}...")
     orig0 = wd / f"omni_key_{k0:05d}_orig.png"
     edit0 = wd / f"omni_key_{k0:05d}_edited.png"
     await asyncio.to_thread(cv2.imwrite, str(orig0), native_bgr[k0])
@@ -1437,7 +1436,7 @@ async def render_omni_clip_edit(
         )
         prev_iid = nbk["interaction_id"] or prev_iid
         edited_pngs[k] = prev_edit = edit_p
-        _report(progress_cb, f"Nano Banana 3 ({anchor_size}): edited keyframe {done_keys}/{len(needed_indices)}...")
+        _report(progress_cb, f"Pregătim cadrul de referință {done_keys}/{len(needed_indices)}...")
 
     # Free uncompressed native keyframe arrays before multi-window Omni video synthesis
     native_bgr.clear()
@@ -1482,8 +1481,7 @@ async def render_omni_clip_edit(
         async with win_sem:
             _report(
                 progress_cb,
-                f"Omni 1.2: synthesizing window {eslot + 1}/{total_edit_wins} "
-                f"({a / fps:.1f}s–{b / fps:.1f}s / {info['duration']:.1f}s)...",
+                f"Generăm segmentul video {eslot + 1}/{total_edit_wins}...",
             )
             end_png = edited_pngs[k_end] if k_end is not None else None
             motion_prompt, dir_model = await neon_shot_motion_prompt(
@@ -1511,11 +1509,11 @@ async def render_omni_clip_edit(
             raw_gen.unlink(missing_ok=True)  # reclaim disk immediately during 5-minute multi-window runs
             part_clips[wi] = str(part_out)
             done_wins += 1
-            _report(progress_cb, f"Omni 1.2: completed window {done_wins}/{total_edit_wins}...")
+            _report(progress_cb, f"Segmentul video {done_wins}/{total_edit_wins} este gata...")
 
     await asyncio.gather(*(_render_one_window(wi, a, b, ed) for wi, (a, b, ed) in enumerate(windows)))
 
-    _report(progress_cb, f"Stitching {len(part_clips)} conformed segment(s)...")
+    _report(progress_cb, "Asamblăm segmentele video...")
     await asyncio.to_thread(concat_mp4_demuxer, part_clips, out, wd / "edit_parts_concat.txt")
 
     single_iid = next(iter(interaction_ids.values()), "") if (total_edit_wins == 1 and len(windows) == 1) else ""

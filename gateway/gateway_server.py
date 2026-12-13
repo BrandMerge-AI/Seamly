@@ -207,7 +207,7 @@ class GatewayOrchestrator:
             "status": "queued",
             "stage": "queued",
             "percent": 0,
-            "message": "Job queued on Raul's 8GB Gateway.",
+            "message": "Pregătim procesarea clipului...",
             "request": req,
             "source_video_path": str(vid_path.resolve()),
             "sponsor_matched": None,
@@ -266,7 +266,7 @@ class GatewayOrchestrator:
             j_dir.mkdir(parents=True, exist_ok=True)
 
             # 1. Resolve Audience Targeting & Sponsor Asset
-            self._emit_progress(job_id, "audience_matching", 8, "Matching sponsor to audience & festival stage context...")
+            self._emit_progress(job_id, "audience_matching", 8, "Potrivim brief-ul cu profilul clipului...")
             aud_raw = req.get("audience") or {}
             audience = AudienceContext(
                 event_or_venue=str(aud_raw.get("event_or_venue", "")),
@@ -286,7 +286,7 @@ class GatewayOrchestrator:
             # the catalog's keyword routing and the planner both read. Model off -> the original text goes through.
             brand_request = str(req.get("brand_request", "")).strip()
             if brand_request and not req.get("sponsor_id"):
-                self._emit_progress(job_id, "audience_matching", 8, f"Local {LLM_LABEL}: brief -> English placement prompt...")
+                self._emit_progress(job_id, "audience_matching", 8, "Pregătim instrucțiunile de plasare...")
                 english = local_llm.english_placement_prompt(str(req.get("brand_name", "")), brand_request)
                 with self._lock:
                     self._jobs[job_id]["brief_prompt"] = {"original": brand_request, "english": english,
@@ -308,7 +308,7 @@ class GatewayOrchestrator:
                 self._jobs[job_id]["audience_match_note"] = match_note
 
             # 2. Local Video Deconstruction on Raul's Laptop (ZERO 1080p Wi-Fi upload!)
-            self._emit_progress(job_id, "scene_analysis", 18, "Scanning scenes, shot cuts & speech profile locally on 8GB Gateway...")
+            self._emit_progress(job_id, "scene_analysis", 18, "Analizăm scenele, cadrele și sunetul...")
             meta = probe_video(video_path, ffprobe_bin)
             audio_bins, silences = analyze_audio_timeline(video_path, meta, ffmpeg_bin)
             cuts = detect_scene_cuts(video_path, ffmpeg_bin)
@@ -349,8 +349,7 @@ class GatewayOrchestrator:
             # 3. Call Your 16 GB Heavy Node for VLM Compliance + Edit Plan JSON (~250 KB payload!)
             self._emit_progress(
                 job_id, "vlm_compliance_and_planning", 32,
-                f"Brand safety & edit plan for '{sponsor.brand_name}' "
-                f"({'Gemini director' if self.cloud else 'VLM on the 16GB node'})..."
+                f"Verificăm siguranța brandului și alegem locul pentru '{sponsor.brand_name}'..."
             )
             plan_payload = {
                 "job_id": job_id,
@@ -426,7 +425,7 @@ class GatewayOrchestrator:
                     # Gemini Interactions API: Full Nano Banana 3 anchors + Omni 1.2 Flash direct video edit
                     self._emit_progress(
                         job_id, "wan21_vace_inpainting", base_pct + 8,
-                        f"[{c_id} {idx}/{len(chunks)}] Gemini: integrating '{sponsor.brand_name}' ({gemini_cloud.route_label()})..."
+                        f"[{idx}/{len(chunks)}] Integrăm '{sponsor.brand_name}' în clip..."
                     )
                     edited_native, vace_driver_used = gemini_cloud.edit_chunk(
                         src_chunk_native, c_dir / "edited_native.mp4", c_dir / "gemini", edit_plan["vace_inpaint_prompt"],
@@ -441,7 +440,7 @@ class GatewayOrchestrator:
                     # Row 3: Fast 2D Planar Logo Swap 100% locally on Raul's 8GB Laptop!
                     self._emit_progress(
                         job_id, "cotracker3_2d_tracking", base_pct + 8,
-                        f"[{c_id} {idx}/{len(chunks)}] Tracking 2D surface & compositing '{sponsor.brand_name}' locally via CoTracker3..."
+                        f"[{idx}/{len(chunks)}] Urmărim suprafața și integrăm '{sponsor.brand_name}'..."
                     )
                     edited_native, ct_engine = self.cotracker.render_2d_tracked_chunk(
                         source_chunk_mp4=src_chunk_native,
@@ -458,7 +457,7 @@ class GatewayOrchestrator:
                     # Row 2 (Raul 8GB): Grounded-SAM 2 480p Video Masking
                     self._emit_progress(
                         job_id, "grounded_sam2_masking", base_pct + 4,
-                        f"[{c_id} {idx}/{len(chunks)}] Generating video mask for '{edit_plan['grounded_sam2_prompt']}' on 8GB Gateway..."
+                        f"[{idx}/{len(chunks)}] Pregătim masca video pentru plasare..."
                     )
                     ctrl_480p, mask_480p, sam_engine = self.sam2.generate_video_mask_480p(
                         source_chunk_mp4=src_chunk_native,
@@ -474,7 +473,7 @@ class GatewayOrchestrator:
                     # Row 4 (Your 16GB Node): Chained 5s Wan 2.1 VACE 1.3B Inpainting (~1.2 MB Wi-Fi payload!)
                     self._emit_progress(
                         job_id, "wan21_vace_inpainting", base_pct + 12,
-                        f"[{c_id} {idx}/{len(chunks)}] Running Wan 2.1 VACE 1.3B chained 5s generation on 16GB Node..."
+                        f"[{idx}/{len(chunks)}] Generăm plasarea în clip..."
                     )
                     vace_req = {
                         "job_id": job_id,
@@ -509,7 +508,7 @@ class GatewayOrchestrator:
                     # Row 5 (Raul 8GB): Real-ESRGAN 2x + Differential 1080p Alpha-Masked Composite!
                     self._emit_progress(
                         job_id, "realesrgan_differential_upscale", base_pct + 20,
-                        f"[{c_id} {idx}/{len(chunks)}] Differential upscaling masked edit onto untouched {meta.height}p frames..."
+                        f"[{idx}/{len(chunks)}] Rafinăm detaliile la rezoluția originală ({meta.height}p)..."
                     )
                     edited_native, up_engine = self.compositor.composite_vace_480p_onto_native_chunk(
                         native_source_chunk_mp4=src_chunk_native,
@@ -529,7 +528,7 @@ class GatewayOrchestrator:
                     edited_native_chunks.append((edited_native, c_dur))
 
             # 5. Splice All Edited 30s Chunks + 100% Original Audio Stream!
-            self._emit_progress(job_id, "audio_splice", 88, "Splicing edited 30s chunks into full video with 100% original audio...")
+            self._emit_progress(job_id, "audio_splice", 88, "Reasamblăm clipul final cu sunetul original...")
             final_mp4 = self.compositor.splice_chunks_with_original_audio(
                 original_full_video=video_path,
                 span_start_sec=float(edit_plan["adspot_start_sec"]),
@@ -544,7 +543,7 @@ class GatewayOrchestrator:
             )
 
             # 6. Final VLM QA Check on Your 16 GB Heavy Node
-            self._emit_progress(job_id, "final_vlm_qa", 94, "Running post-render VLM QA verification...")
+            self._emit_progress(job_id, "final_vlm_qa", 94, "Verificăm calitatea vizuală finală...")
             qa_frame = extract_single_frame(
                 ffmpeg_bin,
                 edited_native_chunks[0][0],
@@ -579,7 +578,7 @@ class GatewayOrchestrator:
 
             self._emit_progress(
                 job_id, "completed", 100,
-                f"Completed '{sponsor.brand_name}' customization ({edit_plan['total_duration_sec']}s across {len(chunks)} chunk(s))!",
+                f"Plasarea pentru '{sponsor.brand_name}' este gata!",
                 extra={"urls": self._jobs[job_id]["urls"], "final_qa": qa_report},
             )
         except Exception as exc:

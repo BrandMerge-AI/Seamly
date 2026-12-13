@@ -3,7 +3,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { PanelLeft, Paperclip, MoreHorizontal, RotateCcw, Trash2, Repeat } from 'lucide-react';
 import { UserRole } from '../../types/agent';
 import { agentStrings } from '../../i18n/ro/agent';
-import { AUTH_API_URL } from '../../context/AuthContext';
 
 interface Props {
   title: string;
@@ -53,11 +52,6 @@ export const ConversationHeader: React.FC<Props> = ({
     };
   }, [menuOpen]);
 
-  const [model, setModel] = useState<{ online: boolean; model: string } | null>(null);
-  useEffect(() => {
-    fetch(AUTH_API_URL + '/agent/status').then((r) => r.json()).then(setModel, () => setModel(null));
-  }, []);
-
   return (
     <header className="relative z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3 md:px-5">
       <div className="flex min-w-0 items-center gap-2">
@@ -76,9 +70,6 @@ export const ConversationHeader: React.FC<Props> = ({
             ) : (
               <>Agent Seamly · brief în lucru</>
             )}
-            <span className="ml-2 normal-case tracking-normal text-[var(--dim)]" title={model?.online ? 'Modelul rulează pe calculatorul nostru, nu în cloud' : 'Modelul local e oprit: răspunde ghidul scriptat'}>
-              · {model?.online ? `${model.model}, local` : 'ghid scriptat'}
-            </span>
           </p>
           <h1 className="truncate text-[15px] font-bold tracking-[-0.01em] md:text-base">{title}</h1>
         </div>
