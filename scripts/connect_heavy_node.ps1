@@ -33,7 +33,7 @@ if ($NoStart) {
     # through this tunnel, not from the network. `lms server start` is a no-op if LM Studio's server is already up.
     # SSH sessions get only the system PATH: add the user-PATH folders of winget's ffmpeg and LM Studio's `lms`.
     $remote = "set `"PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links;%USERPROFILE%\.lmstudio\bin;%PATH%`" & " +
-              "(lms server start >nul 2>&1) & cd /d `"$RepoPath`" && `"$Python`" -u radu_heavy_node_16gb_vram\server.py " +
+              "(lms server start >nul 2>&1) & cd /d `"$RepoPath`" && `"$Python`" -u heavy_node\server.py " +
               "--host 127.0.0.1 --port 8001 --vace-driver $Driver" + $(if ($VlmModel) { " --vlm-model `"$VlmModel`"" } else { "" })
     Write-Host "Starting the heavy node on $HostName ($Driver) and tunnelling it to http://127.0.0.1:$LocalPort ..."
     $ttyArgs = if ([Console]::IsInputRedirected) { @() } else { @("-t") }

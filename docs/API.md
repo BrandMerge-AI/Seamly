@@ -1,0 +1,76 @@
+# Platform API (`api/`) and the `/projects` pipeline
+
+Reference for the FastAPI backend in `api/` (port **8002** in development; the placement gateway owns 8000).
+Accounts, discover, chat and the Agent AI are documented in `docs/CHAT.md` and `docs/AGENT.md`; the
+`/projects` routes below drive the local-GPU route (`engine/` tiers 1–3 + the heavy node) and are not called
+by the website, which uses the gateway (`docs/GEMINI_CLOUD.md`).
+
+## Run the `/projects` pipeline locally
+
+Requirements: **Python 3.12** and **FFmpeg / ffprobe** (`winget install Gyan.FFmpeg`).
+
+```powershell
+# 1. Install backend dependencies into .venv
+uv pip install -r requirements.txt
+
+# 2. (Optional) Install isolated GPU vision workers (Grounded-SAM 2, CoTracker3, Real-ESRGAN, RIFE)
+powershell -ExecutionPolicy Bypass -File .\scripts/setup_models.ps1
+
+# 3. Configure environment (.env)
+Copy-Item .env.example .env
+# Set USE_REAL_WORKERS=true in .env to enable GPU vision workers, or false for fast OpenCV/FFmpeg fallbacks.
+```
+
+Run locally (two terminals from repo root):
+
+```powershell
+# Terminal 1: heavy node stand-in (preview = 2D composite, heuristic plan). For Radu's real one use
+#   .\scripts\connect_heavy_node.ps1 instead (docs/CONNECT.md): same http://127.0.0.1:8001 through an SSH tunnel.
+.\.venv\Scripts\python.exe heavy_node\server.py --host 127.0.0.1 --port 8001 --vace-driver preview
+
+# Terminal 2: platform API (Swagger UI at http://127.0.0.1:8002/docs)
+.\.venv\Scripts\uvicorn.exe api.main:app --host 127.0.0.1 --port 8002
+```
+
+## Frontend Integration Notes (`/docs`)
+
+- **Auth & Demo Accounts (`/auth/*`):**
+  - `POST /auth/register`, `POST /auth/login` (JSON `{email, password}` → `{access_token, token_type, user}`), `GET /auth/me`, `PATCH /auth/me`, plus OAuth2 `/auth/token` for Swagger's **Authorize** padlock.
+  - `GET /auth/demo-accounts` lists pre-seeded Brand & Partner accounts (all using password `seamly123`).
+  - Existing `/projects/*` routes accept `Authorization: Bearer <token>` optionally (auto-linking `brand_id`, `partner_id`, and `sender_user_id`), while still allowing unauthenticated `sender_role` calls so UI dev is never blocked.
+- **Influencer Directory & Social Stats (`/partners/*`, `/socials/preview`):**
+  - `GET /partners` supports `q`, `niche`, `platform` (`instagram` | `facebook` | `tiktok` | `youtube`), `min_followers`, `max_followers`, `min_engagement`, `max_rate_usd`, `verified_only`, and `sort_by`.
+  - `POST /partners/{user_id}/socials` and `POST /partners/{user_id}/socials/refresh` fetch live stats via YouTube Data API v3 / Meta Graph / RapidAPI when keys are set in `.env`, or deterministic creator estimates otherwise.
+- **Campaigns, Proposals & Dashboard (`/campaigns/*`, `/proposals/*`, `/analytics/overview`):**
+  - Brands post briefs on `POST /campaigns`; partners apply or brands send direct invites on `POST /proposals`.
+  - `POST /proposals/{proposal_id}/accept` marks the deal accepted and **automatically spawns a linked `Project`** pre-filled with the campaign's `brand_guidelines`.
+- **CORS & Streaming:** `CORSMiddleware` allows all origins (`*`). Every `VideoVersion` returns `file_url` (native 4K) and `proxy_url` (`<=720p`) served from `/storage/...` with HTTP `206` Range scrubbing.
+- **Polling:** `POST /projects/{id}/upload` and `POST /projects/{id}/edits` return an `EditJob` (`202 Accepted`). Poll `GET /jobs/{job_id}` until `status` is `"ready"` or `"failed"`.
+- **Bounding Boxes (`POST /projects/{id}/edits`):**
+  - `bbox_x`, `bbox_y`, `bbox_w`, `bbox_h` are **pixel coordinates on the `proxy_url` video** (see `analysis.proxy_width` × `analysis.proxy_height`, typically `1280x720`), **not** normalized `0..1` floats. Minimum size is `4x4` px.
+  - Leave all four `bbox_*` fields **empty/omitted** to automatically use the overlapping AI analysis segment (or GroundingDINO text detection in `tier2_inpaint` when `USE_REAL_WORKERS=true`).
+- **`mask_mode` (optional on `POST /projects/{id}/edits`, default `"auto"`):**
+  - `"auto"`: SAM 2 object tracking with automatic static-box fallback when placing products onto empty surfaces.
+  - `"dino"`: Locate `prompt` with GroundingDINO on frame 0, then track with SAM 2.
+  - `"box"`: Clean 12px-feathered rectangular mask (recommended when inserting a product onto an empty table/wall/sky).
+  - `"sam2"`: Force SAM 2 segmentation inside `bbox`.
+
+## Heavy node (16 GB) contract
+
+The gateway talks to `heavy_node/server.py` at `AI_SERVER_URL` (default `http://127.0.0.1:8001`, also what
+the SSH tunnel provides) with JSON bodies, binaries base64:
+`POST /v1/plan_and_comply` (at upload) → `POST /v1/vace/inpaint` (one call per Tier 2 chunk of `VACE_FRAMES` frames) →
+`POST /v1/final_qa` (after each edit). Exact fields, coordinate/frame/mask rules and the GPU lock: **[docs/PIPELINE.md](docs/PIPELINE.md)**.
+
+- `VideoVersion.analysis` keeps the `AnalysisReport` shape (proxy-pixel `segments`) and adds the raw plan under `analysis.plan`.
+- `EditJob.driver_used` says what really generated the edit (`preview_compositor` = no Wan); `EditJob.qa` is the heavy node's QA report.
+- `POST /campaigns` takes `placement_mode` (`surface_object` | `flat_signage` | `apparel_logo` | `background_store`) and `product_real_height_cm`.
+
+## Verification Suite
+
+```powershell
+.\.venv\Scripts\python.exe engine\test_tier1.py
+.\.venv\Scripts\python.exe engine\test_workers.py
+.\.venv\Scripts\python.exe engine\test_e2e.py
+.\.venv\Scripts\python.exe api\smoke_test.py
+```

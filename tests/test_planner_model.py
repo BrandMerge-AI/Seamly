@@ -7,9 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import radu_heavy_node_16gb_vram.vram_guard as vg  # noqa: E402
-from radu_heavy_node_16gb_vram.server import HeavyNodeService  # noqa: E402
-from radu_heavy_node_16gb_vram.vlm_director import VLMDirector  # noqa: E402
+import heavy_node.vram_guard as vg  # noqa: E402
+from heavy_node.server import HeavyNodeService  # noqa: E402
+from heavy_node.vlm_director import VLMDirector  # noqa: E402
 
 MODELS = [  # shape of LM Studio's /api/v0/models
     {"id": "qwen/qwen3-vl-8b", "type": "vlm", "state": "not-loaded"},

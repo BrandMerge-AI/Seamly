@@ -7,10 +7,10 @@ placement pipeline and the finished video comes back into the conversation (see 
 
 | Piece | Where |
 |---|---|
-| API (`/chat/*`) | `app/chat_routes.py`, mounted in `app/main.py` (platform API, port 8002) |
+| API (`/chat/*`) | `api/chat_routes.py`, mounted in `api/main.py` (platform API, port 8002) |
 | Encryption (browser) | `web/src/lib/e2e.ts`; login/sign-up in `web/src/context/AuthContext.tsx` |
 | Pages | `web/src/pages/MessagesPage.tsx` (`/mesaje`, `/mesaje/:id`, `/mesaje?cu=<user id>`), `web/src/components/chat/StudioBrief.tsx` |
-| Tests | `app/test_chat.py` (API + account security), `web/src/__tests__/e2e.test.ts` (crypto) |
+| Tests | `api/test_chat.py` (API + account security), `web/src/__tests__/e2e.test.ts` (crypto) |
 
 ## Data model
 
@@ -61,7 +61,7 @@ them. The panel says so. Files are stored in `chat_files/` (git-ignored, *not* u
 and served only by `GET /chat/files/...?exp=&sig=`: HMAC-signed links, valid for 6–7 h, issued only to the two
 people in the conversation.
 
-**Account hardening around it** (`app/auth.py`, `app/platform_routes.py`, `app/main.py`):
+**Account hardening around it** (`api/auth.py`, `api/platform_routes.py`, `api/main.py`):
 - Token signing key from `SEAMLY_SECRET_KEY`, else a random key in `.seamly_secret` (git-ignored), never a default.
 - Login lockout: 5 wrong attempts per email in 15 min → 429 (in memory; resets when the API restarts).
 - Emails are never shown in listings, only to the account owner.

@@ -1,15 +1,15 @@
 # Seamly: unified video pipeline (v1, 2026-12-12)
 
 This is the end-to-end data flow for turning a creator's video into a sponsored version. It merges two codebases:
-- **this repo** (Raul): `app/` (FastAPI, SQLite, auth, marketplace), `video-engine/` (proxy, Tier 1, Tier 2, splice; verified on the RTX 4070);
-- **BrandMerge-AI/Seamly** (Radu): `radu_heavy_node_16gb_vram/` (Qwen3-VL planner + QA, Wan 2.1 VACE 1.3B), `adspot_finder.py`,
-  `raul_gateway_8gb/` (a second gateway), `frontend_contract/`.
+- **this repo** (Raul): `api/` (FastAPI, SQLite, auth, marketplace), `engine/` (proxy, Tier 1, Tier 2, splice; verified on the RTX 4070);
+- **BrandMerge-AI/Seamly** (Radu): `heavy_node/` (Qwen3-VL planner + QA, Wan 2.1 VACE 1.3B), `shared/adspot_finder.py`,
+  `gateway/` (a second gateway; since 2026-12-13 the one the website and the chat use).
 
 ## 0. Decisions (applied in this repo; D4's git merge still pending, see §7)
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | **One gateway: `app/` + `video-engine/`.** `raul_gateway_8gb/gateway_server.py` is retired. | It duplicates `app/` with in-memory jobs, no DB, no auth, and accepts any local `video_path`. Its SAM 2/CoTracker/ESRGAN paths have only run in preview mode; ours are verified. |
+| D1 | **One gateway: `api/` + `engine/`.** `gateway/gateway_server.py` is retired. | It duplicates `api/` with in-memory jobs, no DB, no auth, and accepts any local `video_path`. Its SAM 2/CoTracker/ESRGAN paths have only run in preview mode; ours are verified. |
 | D2 | **Wire contract = the heavy node's existing JSON API** (`/v1/plan_and_comply`, `/v1/vace/inpaint`, `/v1/final_qa`). The gateway's `ai_client.py` adapts to it. | Radu's server works and was measured. Only one side has to change, and it's ours. |
 | D3 | **Mock = Radu's server with `--vace-driver preview`.** `mock_ai_server/` is deleted. | The preview driver does a 2D composite, and the planner falls back to a heuristic plan when LM Studio is missing. Same endpoints, zero drift. |
 | D4 | **One repo: BrandMerge-AI/Seamly.** `shared/schemas.py` = both files concatenated (no name collides). | Both sides already import `shared.schemas`. |
@@ -63,7 +63,7 @@ sequenceDiagram
 | Stage | Where | Input | Output | Code | Status |
 |---|---|---|---|---|---|
 | A. Upload + proxy | GW | native MP4 (CFR, 8-bit SDR) | `v1_source.mp4`, 720p proxy (never upscaled) | `pipeline.process_upload`, `proxy.py` | done |
-| B. Scene analysis | GW, CPU | 720p proxy (same frames/timestamps as native) | `video_summary`, `scenes_summary`, 4x3 storyboard JPEG, key frame JPEG, ≤16 candidate frames (surface_object only) | `video-engine/planner.py` → `adspot_finder.py` | done |
+| B. Scene analysis | GW, CPU | 720p proxy (same frames/timestamps as native) | `video_summary`, `scenes_summary`, 4x3 storyboard JPEG, key frame JPEG, ≤16 candidate frames (surface_object only) | `engine/planner.py` → `shared/adspot_finder.py` | done |
 | C. Plan + compliance | HN, Qwen3-VL | §4.1 | `EditPlanJSON`, stored, then mapped to our `AnalysisReport` (§5) | `vlm_director.plan_and_check_compliance`, `pipeline.process_upload` | done |
 | D. Edit request | UI → GW | `POST /projects/{id}/edits` (unchanged API) | `EditJob` | `main.create_edit` | done |
 | E1. Tier 1 planar | GW | native slice, proxy slice, proxy bbox, RGBA PNG | edited native slice | `tier1_planar.py` | done |
@@ -182,17 +182,17 @@ If QA fails or doesn't answer, record `manual_review`. The brand's approve/rejec
 - Link: `docs/CONNECT.md`, `scripts/heavy_node_setup.ps1`, `scripts/connect_heavy_node.ps1`.
 
 **Left**
-1. Git (D4): merged on branch `integration` (Raul's history + Radu's `origin/main`, conflicts resolved to the
-   merged files; Radu's README kept as `docs/RADU_README.md`). `raul_gateway_8gb/` and `frontend_contract/` are still
-   there; remove `gateway_server.py`, `masking_sam2.py`, `tracking_cotracker.py`, `upscale_compositor.py` once the team agrees.
-   `main` on GitHub is untouched until `integration` is tested on both laptops.
+1. Git (D4): done. Merged (Raul's history + Radu's `origin/main`; Radu's README kept as `docs/HEAVY_NODE.md`), and on
+   2026-12-13 `integration` was fast-forwarded into `main`, the only branch now. The gateway stayed: the website's
+   Studio page and the chat both run on it (`docs/GEMINI_CLOUD.md`); `frontend_contract/` was removed (its types
+   live in `web/src/lib/`).
 2. Radu: confirm R1 (pixel space of `SurfacePlacement`); time one real 241-frame chunk (budget < 10 min).
 3. Route 3 (tracked composite) is not wired (Q2).
-4. Frontend: build against `openapi.json` (Q1).
+4. Frontend: answered by Q1 below (the web app uses the gateway's `/api/jobs` and the platform API).
 
 ## 8. Open questions
 
-- **Q1** Which API are the frontend colleagues coding against right now: `frontend_contract/` or `openapi.json`?
-  If it's the former, we add a thin `/api/jobs` compatibility layer instead of asking them to rewrite.
+- **Q1** ~~Which API is the frontend coding against?~~ Answered: the gateway's `/api/jobs` (Studio, chat) and the
+  platform API (`api/`: accounts, discover, chat, agent). Types: `web/src/lib/api_types.ts`, `web/src/lib/gateway.ts`.
 - **Q2** Route 3 (tracked composite: real label, pixel-exact): wire it before the demo, or demo labels only through Tier 1?
 - **Q3** Expected Tier 2 time: about 6 min per 10 s (Radu, crop mode, 16 steps) plus about 30 s on the gateway. A live demo needs a pre-rendered fallback.

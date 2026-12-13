@@ -1,5 +1,5 @@
-// Real profiles from the platform API (app/platform_routes.py): signed-up users plus the unclaimed creators and
-// companies found by app/creator_import.py.
+// Real profiles from the platform API (api/platform_routes.py): signed-up users plus the unclaimed creators and
+// companies found by api/creator_import.py.
 import { useEffect, useState } from 'react';
 import { AUTH_API_URL } from '../context/AuthContext';
 

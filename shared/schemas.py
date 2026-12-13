@@ -1,10 +1,10 @@
-"""Shared contract between /app, /video-engine and the heavy node (radu_heavy_node_16gb_vram/server.py).
+"""Shared contract between /app, /engine and the heavy node (heavy_node/server.py).
 
-Wire contract (JSON, binaries base64): docs/PIPELINE.md §4. The gateway's client is video-engine/ai_client.py.
+Wire contract (JSON, binaries base64): docs/PIPELINE.md §4. The gateway's client is engine/ai_client.py.
 - POST /v1/plan_and_comply -> EditPlanJSON (mask_bbox_norm [x1,y1,x2,y2] 0..1 of the 720p-proxy key frame)
 - POST /v1/vace/inpaint    -> the same 832x480 @16fps clip, same frame count, edited where the mask is white
 - POST /v1/final_qa        -> FinalQAReport
-The gateway maps EditPlanJSON onto AnalysisReport (proxy-pixel BBox) for the frontend (video-engine/planner.py).
+The gateway maps EditPlanJSON onto AnalysisReport (proxy-pixel BBox) for the frontend (engine/planner.py).
 """
 import dataclasses
 import os

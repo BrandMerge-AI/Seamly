@@ -1,4 +1,4 @@
-// Creator <-> sponsor chat on the platform API (app/chat_routes.py). Uses the login token from AuthContext.
+// Creator <-> sponsor chat on the platform API (api/chat_routes.py). Uses the login token from AuthContext.
 import { AUTH_API_URL } from '../context/AuthContext';
 
 export interface ChatUser {

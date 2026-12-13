@@ -5,7 +5,7 @@ No API, nothing leaves the machine.
 
 - **Browser** `web/src/services/agentService.ts` sends the conversation and what the brief extractor
   (`briefService.ts`, rules, not AI) already found, and streams the reply.
-- **API** `app/agent_routes.py`: `POST /agent/chat` (login required) fixes the system prompt, caps the history
+- **API** `api/agent_routes.py`: `POST /agent/chat` (login required) fixes the system prompt, caps the history
   (20 turns, 4000 chars each) and streams from LM Studio. `GET /agent/status` → `{online, model}`, shown in the
   agent header ("Qwen3 4B, local").
 - **Model** LM Studio server on `127.0.0.1:1234`, model loaded under the identifier `seamly-agent`:
@@ -22,5 +22,15 @@ mistake cannot send an incomplete brief. When the model is off, the API returns 
 scripted guide (header says "ghid scriptat").
 
 Why 4B and not 8B: Qwen3 8B thinks out loud by default (slower, extra tokens); the 4B 2507 Instruct answers
-directly, in decent Romanian, in well under a second. Tests: `app/test_chat.py::test_agent_offline`,
+directly, in decent Romanian, in well under a second. Tests: `api/test_chat.py::test_agent_offline`,
 `web/src/__tests__/agent.test.tsx`.
+
+## Brief → English prompt (gateway)
+
+Sponsors write briefs in Romanian. Before planning, the gateway asks the same local model to rewrite the brief as
+one English editor instruction (`shared/local_llm.english_placement_prompt`, a glossary pins words a 4B model gets
+wrong: *doză* = can, not bottle). The job keeps both texts under `brief_prompt` (`original`, `english`, `by`).
+This also feeds the sponsor catalog's routing (`shared/sponsor_catalog.match_for_audience`), which reads English
+keywords: product type first (can/bottle → surface object with a real height), then apparel, then signage, then
+store backdrops. Before, a Romanian brief never matched any keyword and always fell to the default.
+Tests: `tests/test_local_llm.py`, `tests/test_sponsor_routing.py`.

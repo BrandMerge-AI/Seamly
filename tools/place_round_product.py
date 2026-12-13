@@ -19,9 +19,9 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from raul_gateway_8gb.object_compositor import (  # noqa: E402
+from gateway.object_compositor import (  # noqa: E402
     bridge_gaps, composite_object, homography_to_similarity, track_anchor)
-from raul_gateway_8gb.person_mask import depth_maps, occluder_mask, person_masks, shots, surface_depth  # noqa: E402
+from gateway.person_mask import depth_maps, occluder_mask, person_masks, shots, surface_depth  # noqa: E402
 from tools.lathe_turntable import LatheProduct  # noqa: E402
 
 

@@ -30,7 +30,7 @@ The script:
 - prints the **user**, **repo path** and **IPs** to send to Raul.
 
 The heavy node also needs:
-- its `.venv` with `requirements_heavy_16gb.txt` installed;
+- its `.venv` with `heavy_node/requirements.txt` installed;
 - LM Studio with `qwen/qwen3-vl-8b`;
 - the Wan weights (`docs/STATUS.md` in his repo).
 

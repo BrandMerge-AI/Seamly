@@ -59,7 +59,7 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
   windows stayed stable. `vace_runner` now spreads full 81-frame windows evenly over the chunk (10 s = 3 windows,
   ~40 frames of overlap; 3 min 45 s at 256×256). Colour then holds for 10 s, but **the label still melts** in later
   windows — 1.3B cannot keep a logo. User verdict on the cartoon test: quality bad.
-- **Real brands → tracked composite, not generation** (`raul_gateway_8gb/object_compositor.py`, OpenCV): the
+- **Real brands → tracked composite, not generation** (`gateway/object_compositor.py`, OpenCV): the
   sponsor's own product image stands on a tracked surface point (LK optical flow + RANSAC similarity: move, scale,
   roll; people are rejected as outliers), with contact shadow, exposure following the surface, sun tint, softness
   and grain. ~13 fps on the laptop CPU. Tested on the user's real clip (`VID-20261207-WA0026.mp4`, 576×1024, 30 fps,
@@ -95,12 +95,12 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
   `upscale_compositor.py`.
 
 ### Website login (2026-12-12, late evening)
-- `web/` login/signup/profile now use the real platform API (`app/auth.py`, run on **port 8002** next to the
+- `web/` login/signup/profile now use the real platform API (`api/auth.py`, run on **port 8002** next to the
   gateway on 8000). Before this the site accepted any password. Verified in the browser: wrong password rejected,
   right password logs in, session survives reload, profile save persists, logout, new account, duplicate email (409),
   deleted account's token logs the user out.
 - Known limit: brands have no niche field in the API, so a brand's niche edit is kept only in the browser.
-- Presentation account `brand@beachplease.demo` / `seamly123` (Beach, Please! Festival), seeded by `app/seed.py`
+- Presentation account `brand@beachplease.demo` / `seamly123` (Beach, Please! Festival), seeded by `api/seed.py`
   (`_ensure_festival_brand`, also added to databases seeded earlier).
 - Site examples (discover campaigns, home campaign rail, profile history, login proof) use Beach, Please!'s real
   sponsors from beach-please.ro/partners: Coca-Cola, Lidl, eMAG, OPPO, Essence, Takis, Fashion Days, Orange, Old Spice.
@@ -113,7 +113,7 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
   `Downloads\Seamly-prezentare.mp4` (86 s, 1080p). See `presentation/README.md`.
 
 ### Creator & company import (2026-12-13)
-- `app/creator_import.py` (see `docs/CREATOR_IMPORT.md`) crawled out from Selly and 5GANG on YouTube: **500 Romanian
+- `api/creator_import.py` (see `docs/CREATOR_IMPORT.md`) crawled out from Selly and 5GANG on YouTube: **500 Romanian
   creators, 250 international creators, 200 Romanian companies, 150 international companies**, imported into
   `seamly.db` as unclaimed profiles (no login possible) and listed in `data/creators/*.json`. ~35 min with 16 workers;
   no YouTube rate limiting seen.
@@ -136,7 +136,7 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
 - Accounts hardened: no default signing key, login lockout, emails hidden, owner checks on every write endpoint,
   private projects hidden from others.
 - Verified in the browser with two fresh accounts (sign-up, message both ways, brief + photo + video, log out/in,
-  phone layout); DB holds only ciphertext. Tests: `app/test_chat.py`, `web/src/__tests__/e2e.test.ts`.
+  phone layout); DB holds only ciphertext. Tests: `api/test_chat.py`, `web/src/__tests__/e2e.test.ts`.
 - Notifications: in-app toasts, unread badge + tab title, system notifications while a Seamly tab is open (see `docs/CHAT.md`).
 - Other devices: `https://radulaptop.tail147130.ts.net:8443` over Tailscale HTTPS (see `docs/CHAT.md`).
 - **Not done yet:** password reset, claim flow for imported
@@ -152,4 +152,19 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
 - Studio page works over the tailnet URL through the new `/gateway` Vite proxy; its progress timeline shows the
   cloud stages when the gateway reports `gemini_api`.
 - Agent AI now answers with Qwen3 4B running locally in LM Studio (`docs/AGENT.md`); before it was scripted.
-- `app/test_platform.py` used port 8000, which is the gateway's; moved to the API's 8002.
+- `api/test_platform.py` used port 8000, which is the gateway's; moved to the API's 8002.
+
+### Repo reorganized, one branch, brief translation (2026-12-13, night)
+
+- Folders: `app/` → `api/`, `raul_gateway_8gb/` → `gateway/`, `radu_heavy_node_16gb_vram/` → `heavy_node/`,
+  `video-engine/` → `engine/`, `adspot_finder.py` → `shared/`, extra requirements into their packages,
+  `setup_models.ps1` → `scripts/`. Removed `frontend_contract/` (types live in `web/src/lib/`) and the stale root
+  `openapi.json`. `docs/RADU_README.md` → `docs/HEAVY_NODE.md`; the old README → `docs/API.md`.
+  **On another machine**: move git-ignored local folders by hand (`video-engine/envs|weights|bin` → `engine/`), and
+  update personal start scripts (`uvicorn api.main:app`, `gateway\gateway_server.py`, `heavy_node\server.py`).
+- The site's demo clips were git-ignored (`*.mp4`), so a fresh clone had no demo video; they are now committed,
+  re-encoded to ~10 MB.
+- `main` is the only branch (fast-forward of `integration`).
+- Gateway: the local model turns the brief into an English prompt; catalog routing fixed for English briefs.
+- Agent: told "the brief is ready" as the last message; before, the 4B model sometimes contradicted the page.
+- Found: the Gemini Omni route regenerates motion between keyframes (lip sync lost); see `docs/GEMINI_CLOUD.md`.

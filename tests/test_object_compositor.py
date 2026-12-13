@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from raul_gateway_8gb.object_compositor import composite_object, homography_to_similarity
+from gateway.object_compositor import composite_object, homography_to_similarity
 
 # motion blur follows on-screen motion; blacks are lifted to the frame's black point
 frames = [np.full((200, 200, 3), [180, 160, 120], np.uint8) for _ in range(3)]

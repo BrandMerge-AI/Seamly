@@ -3,7 +3,7 @@ import type { UserRole } from '../types/agent';
 import { ZONES, type Zone } from '../data/discover';
 import { clearPrivateKeys, createKeys, deriveSecrets, openPrivateKey, savePrivateKey } from '../lib/e2e';
 
-/** Seamly platform API (app/main.py): JWT auth at /auth/*. The video gateway (port 8000) is a separate server. */
+/** Seamly platform API (api/main.py): JWT auth at /auth/*. The video gateway (port 8000) is a separate server. */
 // Same machine as the site by default, so a phone opening the laptop's address reaches the laptop's API too.
 // Over HTTPS (Tailscale serve) the API is reached on the same address via Vite's /api proxy, so no second port
 // and no mixed content; plain http (localhost / LAN) talks to :8002 directly as before.

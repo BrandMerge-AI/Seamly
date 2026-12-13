@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from raul_gateway_8gb.person_mask import depth_maps, occluder_mask, person_masks
+from gateway.person_mask import depth_maps, occluder_mask, person_masks
 
 VID = r"C:\Users\eradu\Downloads\VID-20261207-WA0026.mp4"
 START = 135  # 4.5 s: one woman centred, caption "FACEM AVIOANE DIN" across her chest

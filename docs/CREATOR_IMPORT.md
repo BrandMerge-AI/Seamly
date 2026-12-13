@@ -1,18 +1,18 @@
-# Creator & company import (`app/creator_import.py`)
+# Creator & company import (`api/creator_import.py`)
 
 Fills the platform with **unclaimed** creator and company profiles found automatically, starting from seed YouTube
 channels (Selly, 5GANG), so brands can browse real partners before those partners sign up.
 
 ```powershell
-.venv\Scripts\python.exe -u -m app.creator_import Selly 5GANG --workers 16 --delay 0.25
+.venv\Scripts\python.exe -u -m api.creator_import Selly 5GANG --workers 16 --delay 0.25
 # defaults: 500 RO creators, 250 international creators, 200 RO companies, 150 international companies
 # small test, nothing written to the database:
-.venv\Scripts\python.exe -m app.creator_import Selly --ro-creators 20 --intl-creators 10 --ro-companies 10 --intl-companies 10 --dry-run
-.venv\Scripts\python.exe -m app.test_creator_import      # unit checks (tags, advertisers, industry, RO/company detection)
+.venv\Scripts\python.exe -m api.creator_import Selly --ro-creators 20 --intl-creators 10 --ro-companies 10 --intl-companies 10 --dry-run
+.venv\Scripts\python.exe -m api.test_creator_import      # unit checks (tags, advertisers, industry, RO/company detection)
 ```
 
 Re-running updates the same profiles (keyed by YouTube channel / company domain), so it can run on a schedule.
-To refresh stats without crawling again, import the saved lists: `python -m app.creator_import --from-lists --workers 6`
+To refresh stats without crawling again, import the saved lists: `python -m api.creator_import --from-lists --workers 6`
 (more parallel stats lookups than ~6 make most of them time out).
 
 ## How it finds people and companies
@@ -57,7 +57,7 @@ They are never listed or followed, and are removed from creators' advertiser lis
 existing data with:
 
 ```powershell
-.venv\Scripts\python.exe -m app.creator_import --prune-competitors
+.venv\Scripts\python.exe -m api.creator_import --prune-competitors
 ```
 
 ## What gets written
@@ -77,7 +77,7 @@ existing data with:
 ## Where the profiles show up
 
 The platform API serves them with everyone else: `GET /partners`, `GET /partners/{id}`, `GET /brands`,
-`GET /brands/{id}` (`app/platform_routes.py`, port 8002). The website loads them from there
+`GET /brands/{id}` (`api/platform_routes.py`, port 8002). The website loads them from there
 (`web/src/data/platform.ts`): **Descoperă creatori** lists every partner (signed-up accounts first, then the import
 order, so Selly's network leads; filters for niche, România / international, audience size), and **Descoperă
 branduri** shows the Beach, Please! sponsor campaigns (demo, `web/src/data/discover.ts`) followed by every company.

@@ -1,7 +1,7 @@
 # One-time setup on the HEAVY NODE laptop (Radu, 16 GB). Run in an *Administrator* PowerShell:
 #   powershell -ExecutionPolicy Bypass -File scripts\heavy_node_setup.ps1 -GatewayPublicKey "ssh-ed25519 AAAA... seamly-gateway"
 # Enables the Windows OpenSSH server and authorizes the gateway laptop's key, so the gateway can start
-# radu_heavy_node_16gb_vram/server.py over SSH and reach it through a tunnel. Port 8001 is never opened:
+# heavy_node/server.py over SSH and reach it through a tunnel. Port 8001 is never opened:
 # the server listens on 127.0.0.1 only. See docs/CONNECT.md.
 param([Parameter(Mandatory = $true)][string]$GatewayPublicKey)
 $ErrorActionPreference = "Stop"

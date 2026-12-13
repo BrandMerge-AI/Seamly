@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from radu_heavy_node_16gb_vram.vace_runner import mask_crop_box
+from heavy_node.vace_runner import mask_crop_box
 
 W, H = 832, 480
 
@@ -44,7 +44,7 @@ assert mask_crop_box([mask((0, 0, W, H))], W, H) == (0, 0, W, H)
 print("ok")
 
 # can (0.4 w/h) fitted into the planner's wide desk box: narrow, same bottom, centred, inside
-from radu_heavy_node_16gb_vram.vlm_director import fit_box_to_object
+from heavy_node.vlm_director import fit_box_to_object
 desk = [0.45, 0.65, 0.75, 0.85]
 c = fit_box_to_object(desk, 0.4, 1280, 720)
 assert abs(c[3] - 0.85) < 1e-6 and abs((c[0] + c[2]) / 2 - 0.60) < 1e-3, c

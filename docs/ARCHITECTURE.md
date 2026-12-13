@@ -7,7 +7,7 @@ a pop-up store behind a festival stage) and matches the sponsor to the audience.
 
 ```
 React UI ──HTTP/SSE──▶ Gateway (Raul, 8 GB GPU, :8000) ──JSON over LAN──▶ Heavy node (16 GB GPU, :8001)
-                        raul_gateway_8gb/gateway_server.py               radu_heavy_node_16gb_vram/server.py
+                        gateway/gateway_server.py               heavy_node/server.py
 ```
 
 The UI only talks to the gateway. Full-resolution video stays on the gateway laptop; only a storyboard
@@ -16,19 +16,19 @@ JPEG and 480p chunks cross the network.
 | Step | Where | Code |
 |---|---|---|
 | Sponsor ↔ audience matching (female/male ratio, venue, interests) | gateway | `shared/sponsor_catalog.py` |
-| Scene cuts, speech pauses, storyboard | gateway | `adspot_finder.py` (FFmpeg + NumPy) |
-| Brand-safety check + edit plan (span, mask box, Wan prompt) | heavy node, LM Studio VLM | `radu_heavy_node_16gb_vram/vlm_director.py` |
-| Video mask for the placement region | gateway | `raul_gateway_8gb/masking_sam2.py` |
-| Flat logo tracking (no generation) | gateway | `raul_gateway_8gb/tracking_cotracker.py` |
-| Wan 2.1 VACE inpainting, chained windows | heavy node | `radu_heavy_node_16gb_vram/vace_runner.py` |
-| Tracked product composite (exact logo; real brands on real footage) — not routed yet | gateway | `raul_gateway_8gb/object_compositor.py` |
-| Occlusion for the composite: person matting (Robust Video Matting) + Depth Anything V2 Small for any closer object; shot/jump-cut detection | gateway | `raul_gateway_8gb/person_mask.py` |
+| Scene cuts, speech pauses, storyboard | gateway | `shared/adspot_finder.py` (FFmpeg + NumPy) |
+| Brand-safety check + edit plan (span, mask box, Wan prompt) | heavy node, LM Studio VLM | `heavy_node/vlm_director.py` |
+| Video mask for the placement region | gateway | `gateway/masking_sam2.py` |
+| Flat logo tracking (no generation) | gateway | `gateway/tracking_cotracker.py` |
+| Wan 2.1 VACE inpainting, chained windows | heavy node | `heavy_node/vace_runner.py` |
+| Tracked product composite (exact logo; real brands on real footage) — not routed yet | gateway | `gateway/object_compositor.py` |
+| Occlusion for the composite: person matting (Robust Video Matting) + Depth Anything V2 Small for any closer object; shot/jump-cut detection | gateway | `gateway/person_mask.py` |
 | Website (landing, Studio → gateway API, Agent AI brief chat, discover, profile, login via the platform API on :8002, end-to-end encrypted sponsor↔creator chat with a Studio brief, see `docs/CHAT.md`); see `web/README.md` | browser | `web/` |
 | Presentation video (Remotion, built from site screenshots + the demo clip); see `presentation/README.md` | render on any PC | `presentation/` |
-| Creator & company import (YouTube crawl → unclaimed partner / brand profiles); see `docs/CREATOR_IMPORT.md` | any PC | `app/creator_import.py` |
+| Creator & company import (YouTube crawl → unclaimed partner / brand profiles); see `docs/CREATOR_IMPORT.md` | any PC | `api/creator_import.py` |
 | One-command round-product placement (lathe 3D + anchor tracking + occlusion + motion blur + tone match) | CLI | `tools/place_round_product.py` |
-| Upscale only the masked region back onto native frames, splice original audio | gateway | `raul_gateway_8gb/upscale_compositor.py` |
-| Final QA on a rendered frame | heavy node, LM Studio VLM | `radu_heavy_node_16gb_vram/vlm_director.py` |
+| Upscale only the masked region back onto native frames, splice original audio | gateway | `gateway/upscale_compositor.py` |
+| Final QA on a rendered frame | heavy node, LM Studio VLM | `heavy_node/vlm_director.py` |
 
 Long ad-spots are cut into 15 s chunks (`chunk_size_sec`, was 30 s); each chunk is generated in short overlapping Wan windows
 (49 frames for 14B, 81 for 1.3B, 4-frame cross-fade).
@@ -55,4 +55,5 @@ Long ad-spots are cut into 15 s chunks (`chunk_size_sec`, was 30 s); each chunk 
 
 ## Frontend contract
 
-`frontend_contract/` — TypeScript types, a client with SSE progress, and `UI_INTEGRATION_GUIDE.md`.
+`web/src/lib/api_types.ts` and `web/src/lib/gateway.ts`: the gateway's TypeScript types and a client with SSE progress
+(the old `frontend_contract/` folder was merged into them on 2026-12-13).

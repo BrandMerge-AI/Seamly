@@ -4,9 +4,9 @@ __pycache__/
 .env
 *.db
 storage/
-video-engine/envs/
-video-engine/weights/
-video-engine/bin/
+engine/envs/
+engine/weights/
+engine/bin/
 # from BrandMerge-AI/Seamly (Radu)
 *.pyc
 venv/
@@ -32,3 +32,5 @@ data/creators/*
 .seamly_secret
 chat_files/
 logs/
+# the site's demo clips (compressed, ~10 MB) ship with the repo; after every *.mp4 rule above
+!web/public/demo/*.mp4

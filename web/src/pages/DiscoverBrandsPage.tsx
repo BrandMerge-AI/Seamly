@@ -83,7 +83,7 @@ const CompanyCard: React.FC<{ c: Company; canContact: boolean }> = ({ c, canCont
   );
 };
 
-/** Companies from the platform API: signed-up brands plus the ones found in Selly's network (app/creator_import.py). */
+/** Companies from the platform API: signed-up brands plus the ones found in Selly's network (api/creator_import.py). */
 const CompanyDirectory: React.FC = () => {
   const { items: all, ready, error } = usePlatformList<Company>('/brands');
   const { session } = useAuth();

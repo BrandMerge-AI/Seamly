@@ -18,6 +18,8 @@ Supports the hackathon pitch:
 
 from __future__ import annotations
 
+import re
+
 import dataclasses
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -248,11 +250,17 @@ class SponsorCatalog:
         if custom_brand_request and not explicit_sponsor_id:
             low = custom_brand_request.lower()
             real_h = custom_real_height_cm
-            if any(w in low for w in ("shirt", "logo", "screen", "banner", "billboard", "poster")):
-                mode = "apparel_logo" if "shirt" in low else "flat_signage"
-                pipe = "cotracker_2d_fast" if mode == "flat_signage" else "wan21_vace_3d"
-                hint = "the speaker's shirt chest" if "shirt" in low else "flat wall or screen surface"
-            elif any(w in low for w in ("store", "booth", "shop", "tent", "background", "victoria", "gaming")):
+            has = lambda *ws: any(re.search(rf"\b{w}s?\b", low) for w in ws)  # noqa: E731
+            # Product type first: "a can on the table in the background" is a surface object, not a store backdrop.
+            if has("shirt", "t-shirt", "hoodie", "jacket", "cap", "hat"):
+                mode, pipe, hint = "apparel_logo", "wan21_vace_3d", "the speaker's shirt chest"
+            elif has("can", "bottle", "cup", "mug", "glass", "box", "pack", "jar"):
+                mode, pipe, hint = "surface_object", "wan21_vace_3d", "wooden desk, table, or flat ledge surface"
+                if real_h is None:
+                    real_h = 20.0 if has("bottle") else 12.0 if has("can") else 10.0 if has("cup", "mug", "glass") else 15.0
+            elif has("logo", "screen", "banner", "billboard", "poster", "sign"):
+                mode, pipe, hint = "flat_signage", "cotracker_2d_fast", "flat wall or screen surface"
+            elif has("store", "booth", "shop", "tent", "backdrop", "facade", "storefront"):
                 mode = "background_store"
                 pipe = "wan21_vace_3d"
                 hint = "background area, stage backdrop, or building facade"
@@ -260,15 +268,7 @@ class SponsorCatalog:
                 mode = "surface_object"
                 pipe = "wan21_vace_3d"
                 hint = "wooden desk, table, or flat ledge surface"
-                if real_h is None:
-                    if "bottle" in low:
-                        real_h = 20.0
-                    elif "can" in low:
-                        real_h = 12.0
-                    elif any(w in low for w in ("cup", "mug", "glass")):
-                        real_h = 10.0
-                    else:
-                        real_h = 15.0
+                real_h = 15.0 if real_h is None else real_h
 
             asset = SponsorAsset(
                 sponsor_id="custom_brand_request",

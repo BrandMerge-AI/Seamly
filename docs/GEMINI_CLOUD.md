@@ -1,14 +1,15 @@
 # Placement on the Gemini API (Nano Banana 3 + Omni)
 
-Since 2026-12-13 the gateway (`raul_gateway_8gb/gateway_server.py`, port 8000) can run the generative step on the
+Since 2026-12-13 the gateway (`gateway/gateway_server.py`, port 8000) can run the generative step on the
 Gemini API instead of the 16 GB heavy node. Everything around it still runs on our own machine.
 
 | Step | Where it runs | Code |
 |---|---|---|
 | Upload, scene/shot analysis, speech & silence map, chunking | **local** (ffmpeg, numpy) | `gateway_server.py` |
 | Sponsor ↔ audience match, catalog | **local** | `shared/`, `gateway_storage/sponsor_assets` |
+| Brief → one English editor instruction (Romanian in, English out; keeps the original text if the model is off) | **local**, Qwen3 4B in LM Studio | `shared/local_llm.english_placement_prompt` |
 | Brand safety + edit plan (where the product goes, named by the physical object, never by frame position) | Gemini API, `gemini-4-neon` | `gemini_cloud.plan_and_comply` |
-| Keyframe edits: first keyframe from the sponsor photo, each later keyframe from the previous *edited* one, so the product stays on the same object | Gemini API, `gemini-nano-banana-3` (falls back to `gemini-3.1-flash-image`) | `video-engine/omni_video.py`, `dispatcher.image_edit` |
+| Keyframe edits: first keyframe from the sponsor photo, each later keyframe from the previous *edited* one, so the product stays on the same object | Gemini API, `gemini-nano-banana-3` (falls back to `gemini-3.1-flash-image`) | `engine/omni_video.py`, `dispatcher.image_edit` |
 | Motion between keyframes (≤ 10 s windows, 720p) | Gemini API, `gemini-omni-1.2-flash` | `omni_video.render_omni_clip_edit` |
 | Conform Omni output to the exact frame count, fps and colour of the source; splice; **original audio 100 % kept** | **local** (ffmpeg) | `omni_video.py`, `upscale_compositor.splice_chunks_with_original_audio` |
 | Final QA on a mid-chunk frame | Gemini API, `gemini-4-neon` | `gemini_cloud.final_qa` (says "QA not run" if the call fails, never a fake pass) |
@@ -26,7 +27,7 @@ GEMINI_MAX_EDIT_SEC=30   # cap on the edited span per job
 cloud path is active.
 
 ```
-.venv/Scripts/python.exe raul_gateway_8gb/gateway_server.py --host 127.0.0.1 --port 8000
+.venv/Scripts/python.exe gateway/gateway_server.py --host 127.0.0.1 --port 8000
 ```
 
 **Always bind it to 127.0.0.1.** The gateway accepts any local file path (`video_path`, `brand_image_path`) and
@@ -44,6 +45,14 @@ Omni ≈ 30 s per window). Output keeps the source size, fps and audio.
 blender/scene-geometry helpers (their workers are missing), `HF_HUB_DISABLE_XET` and the occlusion load tweak.
 
 ## Known limits
+
+- **Omni regenerates the shot between keyframes.** It only gets the first and last edited keyframe plus a motion
+  prompt, never the source video, so the person's motion, the camera path and even the face drift from the
+  original after frame 0; with the original audio laid on top, lip sync is lost. Measured 2026-12-13 on a 6 s
+  clip. True video-to-video editing (source clip as input) exists in the API but returns
+  `content_blocked: Using uploaded video or audio for video generation isn't available in your region` here.
+  Until that changes, the faithful option is to make only the product's look with Nano Banana and carry it across
+  the *original* frames with the local tracker (`engine/tier3_object.py`, `tools/place_round_product.py`).
 
 - QA is one frame. It is honest but narrow: a product that is only visible for part of the chunk can be judged on
   a frame where it is out of view (mitigated by taking the mid-chunk frame).
