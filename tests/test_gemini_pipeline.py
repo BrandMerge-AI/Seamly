@@ -287,6 +287,7 @@ def test_direct_omni_video_edit_end_to_end_offline():
         types = [b["type"] for b in op["input"]]
         assert types == ["video", "image", "image", "text"]
         assert op["input"][0]["uri"].endswith("/files/vid001")
+        assert op.get("background") is True
         assert "duration" not in op["response_format"]
         assert op["response_format"]["delivery"] == "uri"
         assert op["response_format"]["aspect_ratio"] == "9:16"

@@ -592,7 +592,7 @@ async def omni_create_interaction(
     if force_uri_delivery or res in ("1080p", "4k") or (duration_sec and duration_sec >= 12 and res != "360p"):
         rf["delivery"] = "uri"
 
-    body: dict = {"model": model, "input": input_payload, "response_format": rf}
+    body: dict = {"model": model, "input": input_payload, "response_format": rf, "background": True}
     if previous_interaction_id:
         body["previous_interaction_id"] = previous_interaction_id
     if task:
@@ -615,6 +615,9 @@ async def omni_create_interaction(
                 data = r.json()
                 break
             last_err = f"HTTP {r.status_code}: {r.text[:600]}"
+            if r.status_code == 400 and body.get("background"):
+                body.pop("background", None)
+                continue
             if r.status_code not in (429, 500, 502, 503, 504):
                 break
             # Exponential backoff (especially important across multi-chapter 5-minute runs)
@@ -631,10 +634,23 @@ async def omni_create_interaction(
                     uri_hint = c["uri"]
 
         poll_start = time.time()
+        poll_errs = 0
         while status in ("in_progress", "queued", "processing", "pending") and time.time() - poll_start < 600:
             await asyncio.sleep(4)
-            pr = await client.get(f"{INTERACTIONS_URL}/{iid}", headers={"x-goog-api-key": key})
+            try:
+                pr = await client.get(f"{INTERACTIONS_URL}/{iid}", headers={"x-goog-api-key": key})
+            except Exception as exc:
+                poll_errs += 1
+                if poll_errs >= 4:
+                    raise RuntimeError(f"Gemini Omni poll network error for {iid}: {exc}") from exc
+                continue
+            if pr.status_code in (429, 500, 502, 503, 504):
+                poll_errs += 1
+                if poll_errs >= 4:
+                    pr.raise_for_status()
+                continue
             pr.raise_for_status()
+            poll_errs = 0
             data = pr.json()
             status = (data.get("status") or "").lower()
 

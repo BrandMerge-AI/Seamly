@@ -26,11 +26,18 @@ din fundal = in the background, eticheta = the label."""
 
 def english_placement_prompt(brand: str, brief: str, timeout: float = 30) -> str | None:
     """The brief as an English editor instruction, or None when the local model is off (caller keeps the original)."""
+    is_local = any(h in LLM_URL for h in ("127.0.0.1", "localhost"))
     try:
-        r = httpx.post(LLM_URL + "/chat/completions", timeout=httpx.Timeout(timeout, connect=2), json={
-            "model": LLM_MODEL, "temperature": 0.1, "max_tokens": 200,
-            "messages": [{"role": "system", "content": _PROMPT_SYSTEM},
-                         {"role": "user", "content": f"Brand: {brand}\nBrief: {brief[:2000]}"}]})
+        r = httpx.post(
+            LLM_URL + "/chat/completions",
+            timeout=httpx.Timeout(timeout, connect=2),
+            trust_env=not is_local,
+            json={
+                "model": LLM_MODEL, "temperature": 0.1, "max_tokens": 200,
+                "messages": [{"role": "system", "content": _PROMPT_SYSTEM},
+                             {"role": "user", "content": f"Brand: {brand}\nBrief: {brief[:2000]}"}],
+            },
+        )
         text = r.json()["choices"][0]["message"]["content"].strip().strip('"').strip()
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
         return None
