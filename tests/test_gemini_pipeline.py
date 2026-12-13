@@ -448,6 +448,25 @@ def test_key_rotates_to_fallback_when_primary_expires():
         assert dispatcher.gemini_api_key() == "radu-key"
 
 
+def test_plan_windows_never_sends_omni_a_short_clip():
+    fps = 30.0
+    # the 12.7 s job that failed: a 1.97 s shot, a 2-frame flash, then 10.6 s
+    shots = [(0, 59), (61, 380)]
+    w = omni_video._plan_windows(shots, 380, fps, 15.0)
+    edited = [(a, b) for a, b, ed in w if ed]
+    assert all(b - a >= 4 * fps for a, b in edited), w
+    assert w[0][0] == 0 and w[-1][1] == 380 and all(x[1] == y[0] for x, y in zip(w, w[1:])), w
+    # a short shot next to a full 15 s window: merged then split evenly, both halves >= 4 s and <= 15 s
+    w = omni_video._plan_windows([(0, 450), (450, 500)], 500, fps, 15.0)
+    assert all(4 * fps <= b - a <= 15 * fps for a, b, ed in w if ed), w
+    # long single shot still splits into <= 15 s windows; normal shots are left alone
+    assert omni_video._plan_windows([(0, 900)], 900, fps, 15.0) == [(0, 450, True), (450, 900, True)]
+    assert omni_video._plan_windows([(0, 200), (200, 400)], 400, fps, 15.0) == [(0, 200, True), (200, 400, True)]
+    # several tiny shots in a row terminate and collapse into one window
+    tiny = [(i * 10, i * 10 + 10) for i in range(10)]
+    assert omni_video._plan_windows(tiny, 100, fps, 15.0) == [(0, 100, True)]
+
+
 if __name__ == "__main__":
     test_aspect_ratio_and_size_helpers()
     test_nano_banana_interactions_and_fallbacks()
@@ -455,4 +474,5 @@ if __name__ == "__main__":
     test_region_block_surfaces_cleanly_without_silent_workaround()
     test_ask_neon_and_gemini_cloud_plan_and_describe()
     test_key_rotates_to_fallback_when_primary_expires()
+    test_plan_windows_never_sends_omni_a_short_clip()
     print("ALL GEMINI PIPELINE OFFLINE TESTS PASSED!")

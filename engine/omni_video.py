@@ -39,6 +39,7 @@ FILES_UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/file
 API_REVISION = dispatcher.GEMINI_API_REVISION
 
 MIN_SHOT_FRAMES = 6
+MIN_EDIT_SEC = 4.0        # shortest clip sent to Omni; a 1.97 s window came back INVALID_ARGUMENT (2026-12-13)
 CUT_THRESHOLD = 38.0
 MAX_NATIVE_GEN_SEC = 15   # Largest single-call window supported by Gemini Omni 1.2 Flash
 MAX_DUAL_KEY_SEC = 10     # Largest dual-keyframe (first+last frame) interpolation window in Omni 1.2 Flash
@@ -1063,6 +1064,27 @@ def _plan_windows(spans: list[tuple[int, int]], total_frames: int, fps: float,
         edges = np.linspace(a, b, n_sub + 1, dtype=int)
         for i in range(n_sub):
             windows.append((int(edges[i]), int(edges[i + 1]), True))
+
+    # Omni rejects very short clips (INVALID_ARGUMENT): fold a short edited window into its shorter neighbour,
+    # splitting the result in two if it would exceed max_win. min_win <= max_win/2 keeps the halves long enough.
+    min_win = min(int(round(MIN_EDIT_SEC * fps)), max_win // 2)
+    i = 0
+    while i < len(windows):
+        a, b, editable = windows[i]
+        if not editable or b - a >= min_win or len(windows) == 1:
+            i += 1
+            continue
+        if i == 0:
+            j = 1
+        elif i == len(windows) - 1:
+            j = i - 1
+        else:
+            prev_len = windows[i - 1][1] - windows[i - 1][0]
+            j = i - 1 if prev_len <= windows[i + 1][1] - windows[i + 1][0] else i + 1
+        lo, hi = min(i, j), max(i, j)
+        A, B = windows[lo][0], windows[hi][1]
+        windows[lo:hi + 1] = [(A, B, True)] if B - A <= max_win else [(A, (A + B) // 2, True), ((A + B) // 2, B, True)]
+        i = lo
     return windows
 
 
