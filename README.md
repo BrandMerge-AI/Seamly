@@ -101,7 +101,7 @@ flowchart LR
 | Matching the generated clip to the source's frames, fps and colour; splicing; **original audio kept** | **local**: FFmpeg |
 
 The cloud route is used when a `GEMINI_API_KEY` is set (about $0.07 per output second at 720p); without it
-everything runs on our own GPUs. Details and limits: [docs/GEMINI_CLOUD.md](docs/GEMINI_CLOUD.md).
+everything runs on our own GPUs. Details and limits : [docs/GEMINI_CLOUD.md](docs/GEMINI_CLOUD.md).
 
 ## Quick start
 
