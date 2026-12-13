@@ -427,10 +427,32 @@ def test_ask_neon_and_gemini_cloud_plan_and_describe():
     assert any(b["type"] == "image" for b in seen[0]["json"]["input"])
 
 
+def test_key_rotates_to_fallback_when_primary_expires():
+    calls = []
+
+    def step():
+        calls.append(dispatcher.gemini_api_key())
+        if len(calls) == 1:
+            raise RuntimeError('Gemini director call failed: gemini-4-neon HTTP 400: {"error": {"message": "API key expired. Please renew the API key.", "status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}}')
+        return "ok"
+
+    env = {"GEMINI_API_KEY": "raul-key", "GEMINI_API_KEY_FALLBACK": "radu-key"}
+    with mock.patch.dict(os.environ, env), mock.patch.object(dispatcher, "_retired_keys", set()):
+        assert gemini_cloud._key_fallback(step)() == "ok"
+        assert calls == ["raul-key", "radu-key"]
+        assert dispatcher.gemini_api_key() == "radu-key"
+        # an unrelated failure (region block) never burns the fallback key
+        assert not dispatcher.rotate_gemini_key("content_blocked: isn't available in your region")
+        # both keys dead: the error surfaces instead of looping
+        assert not dispatcher.rotate_gemini_key("HTTP 429: You exceeded your current quota")
+        assert dispatcher.gemini_api_key() == "radu-key"
+
+
 if __name__ == "__main__":
     test_aspect_ratio_and_size_helpers()
     test_nano_banana_interactions_and_fallbacks()
     test_direct_omni_video_edit_end_to_end_offline()
     test_region_block_surfaces_cleanly_without_silent_workaround()
     test_ask_neon_and_gemini_cloud_plan_and_describe()
+    test_key_rotates_to_fallback_when_primary_expires()
     print("ALL GEMINI PIPELINE OFFLINE TESTS PASSED!")

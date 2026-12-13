@@ -21,6 +21,7 @@ still runs on our own machine.
 
 ```env
 GEMINI_API_KEY=...
+GEMINI_API_KEY_FALLBACK=...         # second key, used when the first expires or runs out of credit
 GEMINI_MAX_EDIT_SEC=30              # cap on the edited span per job
 GEMINI_VIDEO_ROUTE=video_edit       # default: direct Files API + Omni 1.2 Flash video editing
                                     # set keyframe_bridge for image-only dual-keyframe Omni interpolation
@@ -53,6 +54,12 @@ chat reaches it from the platform API (`SEAMLY_GATEWAY_URL`, default `http://127
 - **`keyframe_bridge` (optional, alias `omni`):** image-only route — Nano Banana 3 edits the first and last
   boundary keyframes of each ≤ 10 s window (multi-turn chained at `2K`), and Omni 1.2 Flash interpolates between
   them. Useful only when uploaded-video editing is unavailable; see Known limits below.
+
+**Key fallback.** If a planning, edit or QA step fails because the key is expired, invalid or out of quota
+(`API_KEY_INVALID`, `RESOURCE_EXHAUSTED`, billing, HTTP 401), the gateway retires that key and reruns the step once on
+`GEMINI_API_KEY_FALLBACK` (`dispatcher.rotate_gemini_key`, `gemini_cloud._key_fallback`). Other failures, such as the
+region block, never touch the second key. A per-minute rate limit that outlasts the built-in retry also counts as
+quota and switches. The switch lasts until the gateway restarts, which tries the first key again.
 
 ## Cost and speed
 

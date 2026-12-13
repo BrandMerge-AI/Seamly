@@ -72,8 +72,26 @@ async def segment_sam2(clip: str, out_dir: str | Path, prompt: str = "", box=Non
     return str(mask), json.loads(js.read_text())
 
 
+_GEMINI_KEY_VARS = ("GEMINI_API_KEY", "GEMINI_API_KEY_FALLBACK")
+_retired_keys: set[str] = set()  # per process: a gateway restart tries the primary key again
+_KEY_DEAD = re.compile(r"API_KEY_INVALID|API key expired|API key not valid|API_KEY_SERVICE_BLOCKED|billing|credits?\b|"
+                       r"prepay|RESOURCE_EXHAUSTED|exceeded your current quota|HTTP 401|401 Unauthorized", re.I)
+
+
 def gemini_api_key() -> str:
-    return os.environ.get("GEMINI_API_KEY", "").strip()
+    """The first configured key not retired as expired/out of credit (GEMINI_API_KEY, then GEMINI_API_KEY_FALLBACK).
+    When every key is retired the last one is still returned, so calls fail with Google's own message."""
+    keys = [k for k in (os.environ.get(v, "").strip() for v in _GEMINI_KEY_VARS) if k]
+    return next((k for k in keys if k not in _retired_keys), keys[-1] if keys else "")
+
+
+def rotate_gemini_key(err: BaseException | str) -> bool:
+    """Retire the active key if `err` says it is expired, invalid or out of quota; True if another key takes over."""
+    key = gemini_api_key()
+    if not key or not _KEY_DEAD.search(str(err)):
+        return False
+    _retired_keys.add(key)
+    return gemini_api_key() != key
 
 
 GEMINI_API_KEY = gemini_api_key()

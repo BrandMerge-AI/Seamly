@@ -7,13 +7,14 @@ with Google's hosted multimodal models, so a job needs no local AI model and no 
                       preserving faces, lip sync, motion and camera path; optional GEMINI_VIDEO_ROUTE=keyframe_bridge
   final_qa         -> Gemini 4 Neon (Interactions API) inspects a mid-chunk rendered frame
 
-Enabled when GEMINI_API_KEY is set (repo-root .env). Omni bills ~$0.07 per output second at 720p plus a few cents
+Enabled when GEMINI_API_KEY is set (repo-root .env); GEMINI_API_KEY_FALLBACK takes over if it expires. Omni bills ~$0.07 per output second at 720p plus a few cents
 per Nano Banana 2K anchor, so GEMINI_MAX_EDIT_SEC (default 30) caps how much of a video one job edits.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import json
 import os
 import re
@@ -48,6 +49,20 @@ _PLAN_SYSTEM = (
     "mask_bbox_norm is on the key frame, 0..1. Never place anything over a face. Refuse (approved=false) for "
     "violence, nudity, minors in a risky context, hate, or a competitor of the sponsor dominating the frame."
 )
+
+
+def _key_fallback(fn):
+    """Runs a Gemini step; if the key turns out expired or out of credit, retries it once on the fallback key."""
+    @functools.wraps(fn)
+    def run(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except Exception as e:
+            if not dispatcher.rotate_gemini_key(e):
+                raise
+            print(f"[gemini] primary key rejected ({str(e)[:160]}); retrying on GEMINI_API_KEY_FALLBACK", flush=True)
+            return fn(*a, **kw)
+    return run
 
 
 def enabled() -> bool:
@@ -108,6 +123,7 @@ def _chunks(start: float, end: float, size: float) -> List[Dict[str, Any]]:
     return out
 
 
+@_key_fallback
 def plan_and_comply(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Same request body as the heavy node's /v1/plan_and_comply; returns the EditPlanJSON dict."""
     from omni_video import ask_neon
@@ -172,6 +188,7 @@ def plan_and_comply(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+@_key_fallback
 def edit_chunk(src_native: Path, out_mp4: Path, workdir: Path, instruction: str, brand_png: Optional[Path],
                progress: Optional[Callable[[str], None]] = None) -> tuple[Path, str]:
     """Edit one native-resolution chunk -> (edited mp4 at the chunk's size/fps/length, engine name)."""
@@ -190,6 +207,7 @@ def edit_chunk(src_native: Path, out_mp4: Path, workdir: Path, instruction: str,
     return Path(out), driver
 
 
+@_key_fallback
 def final_qa(frame_jpg: Path, brand_name: str, instruction: str) -> Dict[str, Any]:
     from omni_video import neon_qa_frame
 
