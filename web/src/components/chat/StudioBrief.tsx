@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Film, ImagePlus, Info, Loader2, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { CheckCircle2, Download, Film, ImagePlus, Info, Loader2, Save, Sparkles, Trash2, TriangleAlert, Upload, X } from 'lucide-react';
 import { PLACEMENTS } from '../../data/discover';
 import { chatApi, chatUpload, mediaUrl, type Conversation } from '../../lib/chatApi';
 
@@ -13,6 +13,14 @@ export const StudioBrief: React.FC<{ conv: Conversation; onChange: (c: Conversat
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const ids = { product: useId(), placement: useId(), req: useId(), photos: useId(), video: useId() };
+
+  const gen = b.generation;
+  const running = gen?.status === 'running';
+  useEffect(() => { // while the placement renders: poll its progress; the finished video lands in the brief
+    if (!running) return;
+    const t = setInterval(() => chatApi<Conversation>(`/conversations/${conv.id}/generation`).then(onChange, () => {}), 4000);
+    return () => clearInterval(t);
+  }, [running, conv.id, onChange]);
 
   useEffect(() => { // another tab / the other side changed it
     setForm({ product: conv.brief.product ?? '', placement: conv.brief.placement ?? '', requirements: conv.brief.requirements ?? '' });
@@ -116,11 +124,43 @@ export const StudioBrief: React.FC<{ conv: Conversation; onChange: (c: Conversat
         )}
       </section>
 
+      <section className="flex flex-col gap-3">
+        <h3 className="text-sm font-semibold">Plasarea generată</h3>
+        {running && gen && (
+          <div className="flex flex-col gap-2" role="status">
+            <div className="h-2 rounded-full bg-white/[.08] overflow-hidden">
+              <div className="h-full bg-[var(--pink)] transition-[width] duration-700" style={{ width: `${Math.max(4, gen.percent)}%` }} />
+            </div>
+            <p className="text-xs text-[var(--muted)] flex gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />{gen.percent}% · {gen.message}</p>
+          </div>
+        )}
+        {gen?.status === 'failed' && <p className="text-sm text-[#ff6b8b] flex gap-2"><TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />{gen.error}</p>}
+        {b.result && (
+          <figure className="flex flex-col gap-2">
+            <video src={mediaUrl(b.result.url)} controls preload="metadata" className="w-full rounded-xl border border-[var(--line)] bg-black max-h-[360px]" />
+            <figcaption className={`text-xs flex gap-2 ${b.result.qa_passed ? 'text-[var(--green)]' : 'text-[var(--muted)]'}`}>
+              {b.result.qa_passed ? <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> : <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />}
+              <span>{b.result.qa_passed ? 'Verificarea automată a trecut.' : 'De verificat de un om înainte de publicare.'} {b.result.qa_notes.replace(/^\[[^\]]*\]\s*/, '')}</span>
+            </figcaption>
+            <a href={mediaUrl(b.result.url)} download="seamly-plasare.mp4" className="btn btn-ghost self-start"><Download className="h-4 w-4" aria-hidden="true" /> Descarcă</a>
+          </figure>
+        )}
+        {!running && !b.result && !gen && <p className="text-sm text-[var(--muted)]">{sponsor ? 'Când ai clipul creatorului și cel puțin o poză, generează plasarea.' : 'Sponsorul pornește generarea după ce încarci clipul.'}</p>}
+      </section>
+
       {error && <p role="alert" className="text-sm text-[#ff6b8b]">{error}</p>}
 
-      <button type="button" className="btn btn-ghost" disabled title="Vine după hackathon: plasarea generată cu AI din brief și clip">
-        <Sparkles className="h-4 w-4" aria-hidden="true" /> Generează plasarea (în curând)
-      </button>
+      {sponsor && (
+        <>
+          <button type="button" className="btn btn-primary" disabled={running || busy !== null || !b.video || !b.assets?.length || dirty}
+            title={!b.video || !b.assets?.length ? 'Are nevoie de clipul creatorului și de cel puțin o poză' : dirty ? 'Salvează întâi brief-ul' : undefined}
+            onClick={() => run('gen', () => chatApi(`/conversations/${conv.id}/generate`, { method: 'POST' }))}>
+            {running || busy === 'gen' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
+            {running ? 'Se generează…' : b.result ? 'Generează din nou' : 'Generează plasarea'}
+          </button>
+          <p className="text-xs text-[var(--dim)] -mt-3">Durează câteva minute. Primele 30 s din clip, cu Nano Banana 3 și Omni prin API-ul Gemini.</p>
+        </>
+      )}
     </aside>
   );
 };

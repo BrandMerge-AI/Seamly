@@ -24,6 +24,7 @@ from shared.schemas import VACE_FRAMES, BBox, EditTier, JobStatus  # noqa: E402
 from slicer import probe  # noqa: E402
 
 from .auth import current_user_optional, router as auth_router, to_public  # noqa: E402
+from .agent_routes import router as agent_router  # noqa: E402
 from .chat_routes import router as chat_router  # noqa: E402
 from .db import EditJob, Message, Project, SenderRole, User, UserPublic, VideoVersion, get_session, init_db  # noqa: E402
 from .pipeline import STORAGE, process_edit, process_upload, project_dir, to_path, to_url  # noqa: E402
@@ -54,6 +55,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(auth_router)
 app.include_router(platform_router)
 app.include_router(chat_router)
+app.include_router(agent_router)
 
 
 @app.get("/", include_in_schema=False)

@@ -4,7 +4,9 @@ export type Stage = JobProgressEvent['stage'];
 export type PipelineMode = 'auto' | 'wan21_vace_3d' | 'cotracker_2d_fast';
 
 const KEY = 'seamly.gatewayUrl';
-export const DEFAULT_GATEWAY_URL: string = import.meta.env.VITE_GATEWAY_URL || 'http://127.0.0.1:8000';
+// Over HTTPS (Tailscale serve) the gateway is reached through Vite's /gateway proxy on the same address.
+export const DEFAULT_GATEWAY_URL: string = import.meta.env.VITE_GATEWAY_URL
+  || (location.protocol === 'https:' ? '/gateway' : 'http://127.0.0.1:8000');
 
 export function loadGatewayUrl(): string {
   try {
@@ -31,7 +33,7 @@ export const STAGE_LABELS: Record<Stage, { label: string; hint: string }> = {
   vlm_compliance_and_planning: { label: 'Siguranță brand & alegere loc', hint: 'VLM verifică riscurile și alege suprafața' },
   grounded_sam2_masking: { label: 'Urmărire suprafață & ocluzie', hint: 'Mască video Grounded-SAM 2' },
   cotracker3_2d_tracking: { label: 'Urmărire suprafață 2D', hint: 'CoTracker3, compoziție planară rapidă' },
-  wan21_vace_inpainting: { label: 'Compoziție generativă', hint: 'Wan 2.1 VACE integrează produsul' },
+  wan21_vace_inpainting: { label: 'Compoziție generativă', hint: 'Cadre-cheie editate și animate cu lumina scenei' },
   realesrgan_differential_upscale: { label: 'Upscale diferențial', hint: 'Doar zona editată, peste cadrele originale' },
   audio_splice: { label: 'Reasamblare video', hint: 'Audio original 100% păstrat' },
   final_vlm_qa: { label: 'QA final', hint: 'Verificare vizuală post-render' },
@@ -42,6 +44,8 @@ export const STAGE_LABELS: Record<Stage, { label: string; hint: string }> = {
 const COMMON_HEAD: Stage[] = ['audience_matching', 'scene_analysis', 'vlm_compliance_and_planning'];
 export const TIMELINE_3D: Stage[] = [...COMMON_HEAD, 'grounded_sam2_masking', 'wan21_vace_inpainting', 'realesrgan_differential_upscale', 'audio_splice', 'final_vlm_qa'];
 export const TIMELINE_2D: Stage[] = [...COMMON_HEAD, 'cotracker3_2d_tracking', 'audio_splice', 'final_vlm_qa'];
+/** Gateway on the Gemini API (health engines.backend === 'gemini_api'): no local masking / upscale stages. */
+export const TIMELINE_CLOUD: Stage[] = [...COMMON_HEAD, 'wan21_vace_inpainting', 'audio_splice', 'final_vlm_qa'];
 
 /** Demo result shipped in /public/demo: compare.mp4 = original (left half) + AI result (right half), 15 s,
  *  one file so the before/after player is frame-locked. */

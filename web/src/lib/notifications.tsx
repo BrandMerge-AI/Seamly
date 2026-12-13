@@ -11,6 +11,8 @@ const POLL_MS = 10000;
 const supported = typeof window !== 'undefined' && 'Notification' in window;
 
 export function describe(m: ChatMessage, who: string): string {
+  if (m.kind === 'result') return m.attachment_url ? `Plasarea pentru ${who} e gata` : `Generarea plasării pentru ${who} a eșuat`;
+  if (m.kind === 'generation') return `${who} a pornit generarea plasării`;
   return m.kind === 'video' ? `${who} a încărcat clipul`
     : m.kind === 'asset' ? `${who} a adăugat o poză în brief`
       : m.kind === 'brief' ? `${who} a actualizat brief-ul`
@@ -72,6 +74,9 @@ export const NotificationsProvider: React.FC<{ children: React.ReactNode }> = ({
       try { convs = await chatApi<Conversation[]>('/conversations'); } catch { return; }
       if (!live) return;
       setUnread(convs.reduce((s, c) => s + c.unread, 0));
+      // the API has no background worker: whoever has Seamly open moves a running placement forward (and saves it)
+      convs.filter(c => c.brief.generation?.status === 'running')
+        .forEach(c => chatApi(`/conversations/${c.id}/generation`).catch(() => {}));
       for (const { conv, msg } of newArrivals(seen.current, convs, myId)) {
         const to = `/mesaje/${conv.id}`;
         if (here.current === to && document.visibilityState === 'visible') continue; // already looking at it

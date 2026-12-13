@@ -141,3 +141,15 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
 - Other devices: `https://radulaptop.tail147130.ts.net:8443` over Tailscale HTTPS (see `docs/CHAT.md`).
 - **Not done yet:** password reset, claim flow for imported
   creators, the AI "Generează plasarea" step (Nano Banana).
+
+### Gemini placement, chat generation, local agent (2026-12-13)
+
+- Raul's Gemini cloud backend merged into the gateway (`docs/GEMINI_CLOUD.md`). Real runs on a 6 s clip: product
+  stays on the same table and moves only with the camera; QA is honest (it flags garbled labels / soft edges).
+  Fixed on the way: keyframes drifted between tables (now each keyframe edits from the previous edited one, plan
+  names the physical object), and QA looked at a frame at 1 s where the product was not yet visible (now mid-chunk).
+- Chat Studio brief → "Generează plasarea" → finished video in the conversation (`docs/CHAT.md`).
+- Studio page works over the tailnet URL through the new `/gateway` Vite proxy; its progress timeline shows the
+  cloud stages when the gateway reports `gemini_api`.
+- Agent AI now answers with Qwen3 4B running locally in LM Studio (`docs/AGENT.md`); before it was scripted.
+- `app/test_platform.py` used port 8000, which is the gateway's; moved to the API's 8002.

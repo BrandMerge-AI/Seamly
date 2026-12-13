@@ -78,6 +78,7 @@ from raul_gateway_8gb.tracking_cotracker import CoTracker3PlanarSwapper
 from raul_gateway_8gb.upscale_compositor import DifferentialUpscaleCompositor
 from shared.schemas import AudienceContext, SponsorAsset
 from shared.sponsor_catalog import SponsorCatalog
+from raul_gateway_8gb import gemini_cloud
 
 
 class GatewayOrchestrator:
@@ -103,11 +104,23 @@ class GatewayOrchestrator:
         if host in ("localhost", "127.0.0.1", "::1") or host.startswith(("192.168.", "10.", "172.", "100.")):
             self.http.trust_env = False
 
+        # GEMINI_API_KEY set: planning, rendering and QA run on the Gemini API; the heavy node is not needed
+        self.cloud = gemini_cloud.enabled() and os.environ.get("USE_GEMINI_CLOUD", "1") != "0"
+
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._sse_subscribers: Dict[str, List[queue.Queue]] = {}
         self._lock = threading.Lock()
 
     def cluster_health(self) -> Dict[str, Any]:
+        if self.cloud:  # the rendering backend is the Gemini API; the Studio page reads this field for "online"
+            return {
+                "gateway_status": "ok",
+                "role": "raul_gateway_8gb",
+                "engines": {"backend": "gemini_api", **gemini_cloud.describe()},
+                "heavy_16gb_node_url": "gemini_api",
+                "heavy_16gb_node": {"status": "ok", "backend": "gemini_api", **gemini_cloud.describe()},
+                "active_jobs_count": len(self._jobs),
+            }
         try:
             r = self.http.get(f"{self.heavy_node_url}/health", timeout=4)
             heavy_status = r.json() if r.status_code == 200 else {"status": "error", "code": r.status_code}
@@ -323,7 +336,8 @@ class GatewayOrchestrator:
             # 3. Call Your 16 GB Heavy Node for VLM Compliance + Edit Plan JSON (~250 KB payload!)
             self._emit_progress(
                 job_id, "vlm_compliance_and_planning", 32,
-                f"Running VLM Compliance & Edit Plan on 16GB Node for '{sponsor.brand_name}'..."
+                f"Brand safety & edit plan for '{sponsor.brand_name}' "
+                f"({'Gemini director' if self.cloud else 'VLM on the 16GB node'})..."
             )
             plan_payload = {
                 "job_id": job_id,
@@ -339,13 +353,16 @@ class GatewayOrchestrator:
                 "key_frame_time_sec": round(key_t, 2),
                 "candidate_frames": candidate_frames_payload,
             }
-            r_plan = self.http.post(f"{self.heavy_node_url}/v1/plan_and_comply", json=plan_payload, timeout=240)
-            r_plan.raise_for_status()
-            edit_plan = r_plan.json()
+            if self.cloud:
+                edit_plan = gemini_cloud.plan_and_comply(plan_payload)
+            else:
+                r_plan = self.http.post(f"{self.heavy_node_url}/v1/plan_and_comply", json=plan_payload, timeout=240)
+                r_plan.raise_for_status()
+                edit_plan = r_plan.json()
 
             # Allow explicit pipeline override from UI (`pipeline_mode`: "auto" | "cotracker_2d_fast" | "wan21_vace_3d")
             req_pipe = str(req.get("pipeline_mode", "auto")).lower()
-            if req_pipe in ("cotracker_2d_fast", "wan21_vace_3d"):
+            if req_pipe in ("cotracker_2d_fast", "wan21_vace_3d") and not self.cloud:
                 edit_plan["routing_pipeline"] = req_pipe
 
             with self._lock:
@@ -392,7 +409,22 @@ class GatewayOrchestrator:
                     with self._lock:
                         self._jobs[job_id]["outputs"]["preview_jpg"] = str(preview_jpg_saved)
 
-                if routing == "cotracker_2d_fast":
+                if routing == "gemini_omni_cloud":
+                    # Gemini API: Nano Banana keyframes + Omni 1.2 Flash, at the chunk's own resolution/fps/length
+                    self._emit_progress(
+                        job_id, "wan21_vace_inpainting", base_pct + 8,
+                        f"[{c_id} {idx}/{len(chunks)}] Gemini: integrating '{sponsor.brand_name}' (Nano Banana + Omni)..."
+                    )
+                    edited_native, vace_driver_used = gemini_cloud.edit_chunk(
+                        src_chunk_native, c_dir / "edited_native.mp4", c_dir / "gemini", edit_plan["vace_inpaint_prompt"],
+                        brand_png,
+                        progress=lambda m, _p=base_pct: self._emit_progress(job_id, "wan21_vace_inpainting", _p + 12, m),
+                    )
+                    with self._lock:
+                        self._jobs[job_id]["engines_used"] = {"planner": edit_plan.get("planner_model", ""),
+                                                              "generation": vace_driver_used}
+                    edited_native_chunks.append((edited_native, c_dur))
+                elif routing == "cotracker_2d_fast":
                     # Row 3: Fast 2D Planar Logo Swap 100% locally on Raul's 8GB Laptop!
                     self._emit_progress(
                         job_id, "cotracker3_2d_tracking", base_pct + 8,
@@ -503,10 +535,12 @@ class GatewayOrchestrator:
             qa_frame = extract_single_frame(
                 ffmpeg_bin,
                 edited_native_chunks[0][0],
-                min(1.0, edited_native_chunks[0][1] * 0.5),
+                edited_native_chunks[0][1] * 0.5,  # mid-chunk: at 1 s a moving camera may not show the product yet
                 j_dir / "qa_sample_frame.jpg",
             )
-            r_qa = self.http.post(
+            if self.cloud:
+                qa_report = gemini_cloud.final_qa(qa_frame, sponsor.brand_name, edit_plan["vace_inpaint_prompt"])
+            r_qa = None if self.cloud else self.http.post(
                 f"{self.heavy_node_url}/v1/final_qa",
                 json={
                     "job_id": job_id,
@@ -518,10 +552,12 @@ class GatewayOrchestrator:
                 },
                 timeout=120,
             )
-            qa_report = r_qa.json() if r_qa.status_code == 200 else {
-                "qa_passed": False, "visual_quality_score": 0, "brand_visibility_score": 0,
-                "temporal_seam_notes": f"QA not run: heavy node HTTP {r_qa.status_code}", "recommended_action": "manual_review",
-            }
+            if r_qa is not None:
+                qa_report = r_qa.json() if r_qa.status_code == 200 else {
+                    "qa_passed": False, "visual_quality_score": 0, "brand_visibility_score": 0,
+                    "temporal_seam_notes": f"QA not run: heavy node HTTP {r_qa.status_code}",
+                    "recommended_action": "manual_review",
+                }
 
             with self._lock:
                 self._jobs[job_id]["final_qa"] = qa_report

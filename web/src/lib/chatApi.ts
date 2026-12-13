@@ -7,12 +7,14 @@ export interface ChatUser {
 }
 export interface ChatMessage {
   id: number; sender_user_id: number | null; sender_role: 'brand' | 'partner'; content: string; created_at: string;
-  kind: 'text' | 'brief' | 'asset' | 'video'; attachment_url: string | null;
+  kind: 'text' | 'brief' | 'asset' | 'video' | 'generation' | 'result'; attachment_url: string | null;
 }
 export interface Brief {
   requirements?: string; product?: string; placement?: string;
   assets?: { url: string; name: string }[];
   video?: { url: string; name: string; uploaded_at: string };
+  generation?: { job_id: string; status: 'running' | 'done' | 'failed'; percent: number; message: string; started_at: string; error?: string };
+  result?: { url: string; created_at: string; qa_passed: boolean; qa_notes: string; engines: Record<string, string> };
 }
 export interface Conversation {
   id: number; other: ChatUser; my_role: 'brand' | 'partner'; my_public_key: string; brief: Brief;

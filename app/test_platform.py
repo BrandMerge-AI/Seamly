@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-API = "http://127.0.0.1:8000"
+API = "http://127.0.0.1:8002"  # the platform API's dev port; 8000 is the placement gateway
 
 
 def ensure_api():
@@ -23,7 +23,7 @@ def ensure_api():
             return None
     except httpx.TransportError:
         pass
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8000"], cwd=ROOT)
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8002"], cwd=ROOT)
     for _ in range(100):
         try:
             httpx.get(f"{API}/openapi.json", timeout=1)
@@ -46,8 +46,9 @@ def main():
             login_res = c.post("/auth/login", json={"email": pepsi_demo["email"], "password": "seamly123"}).raise_for_status().json()
             assert login_res["access_token"].count(".") == 2 and login_res["user"]["role"] == "brand"
 
-            oauth_res = c.post("/auth/token", data={"username": "elena@creator.demo", "password": "seamly123"}).raise_for_status().json()
-            assert oauth_res["user"]["role"] == "partner"
+            # (pepsi, not a creator: a demo account used in the web chat logs in with its E2E-derived key afterwards)
+            oauth_res = c.post("/auth/token", data={"username": pepsi_demo["email"], "password": "seamly123"}).raise_for_status().json()
+            assert oauth_res["user"]["role"] == "brand"
             assert c.post("/auth/login", json={"email": pepsi_demo["email"], "password": "wrong"}).status_code == 401
             assert c.get("/auth/me", headers={"Authorization": "Bearer bad.jwt.token"}).status_code == 401
 

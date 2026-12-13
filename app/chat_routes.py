@@ -13,6 +13,8 @@ Security model:
 """
 import hashlib
 import hmac
+import os
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -30,6 +32,10 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 FILES = ROOT / "chat_files"  # git-ignored, NOT under the publicly mounted /storage
 LINK_TTL_SEC = 6 * 3600
 E2E_PREFIX = "e2e1:"
+# The placement pipeline (raul_gateway_8gb/gateway_server.py). It reads the brief's files straight from disk, so it
+# must run on this machine, bound to 127.0.0.1: it accepts any local path.
+GATEWAY_URL = os.environ.get("SEAMLY_GATEWAY_URL", "http://127.0.0.1:8000").rstrip("/")
+_finish_lock = threading.Lock()  # shortcut: one API process; several workers would need a DB-level guard
 
 IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 VIDEO_TYPES = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"}
@@ -90,6 +96,8 @@ def _signed_brief(brief: dict | None) -> dict:
         b["assets"] = [{**a, "url": _sign(a["url"])} for a in b["assets"]]
     if b.get("video"):
         b["video"] = {**b["video"], "url": _sign(b["video"]["url"])}
+    if b.get("result"):
+        b["result"] = {**b["result"], "url": _sign(b["result"]["url"])}
     return b
 
 
@@ -269,3 +277,91 @@ def get_file(cid: int, folder: str, name: str, exp: int, sig: str):
     if not path.is_relative_to(FILES.resolve()) or not path.is_file():
         raise HTTPException(404, "file not found")
     return FileResponse(path)
+
+
+# ---- Studio: generate the placement from the brief (Nano Banana 3 + Omni via the gateway pipeline) ----
+
+def _disk(url: str) -> Path:
+    return FILES / url.removeprefix("/chat/files/")
+
+
+def _gateway(method: str, path: str, **kw):
+    import httpx
+    try:
+        r = httpx.request(method, GATEWAY_URL + path, timeout=30, **kw)
+    except httpx.HTTPError:
+        raise HTTPException(503, "the placement pipeline (gateway) is not running")
+    return r
+
+
+@router.post("/conversations/{cid}/generate", response_model=ConversationOut,
+             summary="Sponsor only: start the AI placement from the brief (needs the creator's video and a photo)")
+def start_generation(cid: int, me: User = Depends(current_user_required), s: Session = Depends(get_session)):
+    p = _conv(s, cid, me)
+    if not _is_brand(p, me):
+        raise HTTPException(403, "only the sponsor starts the generation (it is billed to the sponsor)")
+    b = dict(p.brief or {})
+    if not b.get("video") or not b.get("assets"):
+        raise HTTPException(422, "the brief needs the creator's video and at least one product photo")
+    if (b.get("generation") or {}).get("status") == "running":
+        raise HTTPException(409, "a generation is already running")
+    request = " ".join(x for x in (b.get("product"), f"Placement: {b['placement']}." if b.get("placement") else "",
+                                   b.get("requirements")) if x)
+    r = _gateway("POST", "/api/jobs", json={
+        "video_path": str(_disk(b["video"]["url"]).resolve()),
+        "brand_image_path": str(_disk(b["assets"][0]["url"]).resolve()),
+        "brand_name": me.handle_or_company or me.display_name,
+        "brand_request": request or f"{me.handle_or_company or me.display_name} product placed naturally in the scene",
+    })
+    if r.status_code >= 300:
+        raise HTTPException(502, f"the placement pipeline refused the job: {r.text[:200]}")
+    b["generation"] = {"job_id": r.json()["job_id"], "status": "running", "percent": 0,
+                       "message": "Pornește...", "started_at": _now().isoformat()}
+    p.brief = b
+    s.add(p); s.commit()
+    _post(s, p, me, "A pornit generarea plasării în Studio.", kind="generation")
+    return _out(s, p, me)
+
+
+@router.get("/conversations/{cid}/generation", response_model=ConversationOut,
+            summary="Progress of the placement; when it finishes, the video is saved into the conversation")
+def generation_status(cid: int, me: User = Depends(current_user_required), s: Session = Depends(get_session)):
+    p = _conv(s, cid, me)
+    gen = (p.brief or {}).get("generation") or {}
+    if gen.get("status") != "running":
+        return _out(s, p, me)
+    r = _gateway("GET", f"/api/jobs/{gen['job_id']}")
+    job = r.json() if r.status_code == 200 else {"status": "failed",
+                                                 "error": "the pipeline restarted and lost this job; start it again"}
+    with _finish_lock:
+        s.refresh(p)
+        b = dict(p.brief or {})
+        if (b.get("generation") or {}).get("job_id") != gen["job_id"] or b["generation"].get("status") != "running":
+            return _out(s, p, me)  # another request already finished it
+        g = {**b["generation"], "percent": int(job.get("percent") or 0), "message": str(job.get("message") or "")[:300]}
+        if job.get("status") == "completed":
+            folder = FILES / str(cid) / "result"
+            folder.mkdir(parents=True, exist_ok=True)
+            name = uuid.uuid4().hex
+            got = _gateway("GET", f"/api/jobs/{gen['job_id']}/video/customized")
+            if got.status_code == 200:
+                (folder / (name + ".mp4")).write_bytes(got.content)
+            if not (folder / (name + ".mp4")).exists():
+                g.update(status="failed", error="the finished video could not be downloaded from the pipeline")
+            else:
+                qa = job.get("final_qa") or {}
+                b["result"] = {"url": f"/chat/files/{cid}/result/{name}.mp4", "created_at": _now().isoformat(), "engines": job.get("engines_used") or {},
+                               "qa_passed": bool(qa.get("qa_passed")), "qa_notes": str(qa.get("temporal_seam_notes") or "")}
+                g.update(status="done", percent=100)
+        elif job.get("status") in ("failed", "error"):
+            g.update(status="failed", error=str(job.get("error") or job.get("message") or "failed")[:400])
+        b["generation"] = g
+        p.brief = b
+        s.add(p); s.commit()
+        if g["status"] in ("done", "failed"):  # from no one, so both sides get notified
+            done = g["status"] == "done"
+            s.add(Message(project_id=p.id, sender_role=SenderRole.BRAND, sender_user_id=None, kind="result",
+                          content="Plasarea generată e gata." if done else f"Generarea a eșuat: {g['error'][:200]}",
+                          attachment_url=b["result"]["url"] if done else None))
+            s.commit()
+    return _out(s, p, me)

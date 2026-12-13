@@ -14,7 +14,7 @@ type Shown = ChatMessage & { text: string | null }; // text = decrypted chat tex
 
 const time = (iso: string) => new Date(iso.endsWith('Z') ? iso : iso + 'Z').toLocaleString('ro-RO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 const preview = (m: ChatMessage | null) =>
-  !m ? 'Conversație nouă' : m.kind === 'asset' ? 'Poză pentru brief' : m.kind === 'video' ? 'Clip încărcat' : m.kind === 'brief' ? 'Brief actualizat' : 'Mesaj criptat';
+  !m ? 'Conversație nouă' : m.kind === 'asset' ? 'Poză pentru brief' : m.kind === 'video' ? 'Clip încărcat' : m.kind === 'brief' ? 'Brief actualizat' : m.kind === 'generation' ? 'Generare pornită' : m.kind === 'result' ? (m.attachment_url ? 'Plasarea e gata' : 'Generarea a eșuat') : 'Mesaj criptat';
 
 export const MessagesPage: React.FC = () => {
   const { session } = useAuth();
@@ -43,7 +43,7 @@ export const MessagesPage: React.FC = () => {
         e => setError(e.message === 'Cererea a eșuat (422).' ? 'Conversațiile sunt între un sponsor și un creator.' : e.message));
   }, [params, navigate]);
 
-  const updateConv = (c: Conversation) => setConvs(cs => (cs ?? []).map(x => (x.id === c.id ? c : x)));
+  const updateConv = useCallback((c: Conversation) => setConvs(cs => (cs ?? []).map(x => (x.id === c.id ? c : x))), []);
 
   return (
     <PageShell footer={false}>
@@ -178,8 +178,18 @@ const Thread: React.FC<{
       <ol className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-2" aria-live="polite">
         {msgs.map(m => {
           const mine = m.sender_user_id === myId;
-          if (m.kind === 'brief' || (m.kind === 'text' && !m.content.startsWith('e2e1:'))) {
+          if (m.kind === 'brief' || m.kind === 'generation' || (m.kind === 'result' && !m.attachment_url) || (m.kind === 'text' && !m.content.startsWith('e2e1:'))) {
             return <li key={m.id} className="self-center text-xs text-[var(--dim)] text-center max-w-md">{m.kind === 'brief' ? `${mine ? 'Ai actualizat' : 'Sponsorul a actualizat'} brief-ul Studio` : m.content} · {time(m.created_at)}</li>;
+          }
+          if (m.kind === 'result') {
+            return (
+              <li key={m.id} className="self-center flex flex-col items-center gap-1">
+                <button type="button" onClick={onToggleBrief} className="rounded-2xl px-3.5 py-2 text-sm bg-[var(--green)]/15 border border-[var(--green)]/40 inline-flex items-center gap-1.5">
+                  <Wand2 className="h-4 w-4" aria-hidden="true" />{m.content} Deschide Studio
+                </button>
+                <span className="text-[0.68rem] text-[var(--dim)]">{time(m.created_at)}</span>
+              </li>
+            );
           }
           return (
             <li key={m.id} className={`max-w-[80%] flex flex-col gap-1 ${mine ? 'self-end items-end' : 'self-start items-start'}`}>

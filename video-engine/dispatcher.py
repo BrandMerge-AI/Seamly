@@ -72,6 +72,107 @@ async def segment_sam2(clip: str, out_dir: str | Path, prompt: str = "", box=Non
     return str(mask), json.loads(js.read_text())
 
 
+def gemini_api_key() -> str:
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
+
+GEMINI_API_KEY = gemini_api_key()
+GEMINI_IMAGE_MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-nano-banana-3")  # Nano Banana 3 (fallback: Nano Banana 2)
+GEMINI_VIDEO_MODEL = os.environ.get("GEMINI_VIDEO_MODEL", "gemini-omni-1.2-flash")
+GEMINI_DIRECTOR_MODEL = os.environ.get("GEMINI_DIRECTOR_MODEL", "gemini-4-neon")
+OMNI_RESOLUTION = os.environ.get("OMNI_RESOLUTION", "720p").strip().lower()
+OMNI_MAX_DURATION_SEC = int(os.environ.get("OMNI_MAX_DURATION_SEC", "300"))  # up to 5 minutes (300s)
+OMNI_GEN_WINDOW_SEC = int(os.environ.get("OMNI_GEN_WINDOW_SEC", "15"))       # 15s max native Omni generation window
+OMNI_EDIT_WINDOW_SEC = int(os.environ.get("OMNI_EDIT_WINDOW_SEC", "10"))     # 10s dual-keyframe bridge (or 15s single-anchor)
+OMNI_CONCURRENCY = max(1, int(os.environ.get("OMNI_CONCURRENCY", "2")))      # parallel Omni window calls for long videos
+# "auto": Omni 1.2 Flash generative video synthesis when GEMINI_API_KEY is set, else local optical-flow propagation
+VIDEO_EDIT_BACKEND = os.environ.get("VIDEO_EDIT_BACKEND", "auto").strip().lower()
+# "auto": Nano Banana when a Gemini key is configured, else local FLUX.2 klein; "gemini" / "local" force one
+EDIT_BACKEND = os.environ.get("EDIT_BACKEND", "auto").strip().lower()
+
+
+def image_edit_backend() -> str:
+    key = gemini_api_key()
+    if EDIT_BACKEND == "local" or (EDIT_BACKEND == "auto" and not key):
+        return "flux2_klein_local"
+    return f"gemini:{GEMINI_IMAGE_MODEL}"
+
+
+def video_edit_backend() -> str:
+    key = gemini_api_key()
+    if VIDEO_EDIT_BACKEND == "propagate" or (VIDEO_EDIT_BACKEND == "auto" and not key):
+        return "keyframe_propagate"
+    return f"omni:{GEMINI_VIDEO_MODEL}"
+
+
+async def _gemini_image_edit(image: str | Path, prompt: str, out: str | Path, refs: list[str]) -> str:
+    """Nano Banana (Gemini image model) edit through the Gemini API -> out, same size as image."""
+    import base64
+
+    import httpx
+
+    key = gemini_api_key()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+
+    def part(p) -> dict:
+        ok, buf = cv2.imencode(".png", cv2.imread(str(p)))
+        return {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(buf.tobytes()).decode()}}
+
+    text = prompt if not refs else (prompt + " The first image is the one to edit; the other images are references "
+                                             "for how the result must look.")
+    body = {"contents": [{"parts": [part(image), *[part(r) for r in refs], {"text": text}]}],
+            "generationConfig": {"responseModalities": ["IMAGE"]}}
+    models = [GEMINI_IMAGE_MODEL] + (["gemini-3.1-flash-image"] if GEMINI_IMAGE_MODEL != "gemini-3.1-flash-image" else [])
+    last = ""
+    async with httpx.AsyncClient(timeout=180) as client:
+        for model in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            for attempt in range(3):
+                r = await client.post(url, headers={"x-goog-api-key": key}, json=body)
+                if r.status_code == 200:
+                    parts = [q for c in r.json().get("candidates", []) for q in (c.get("content") or {}).get("parts", [])]
+                    img = next((q.get("inlineData") or q.get("inline_data") for q in parts
+                                if "inlineData" in q or "inline_data" in q), None)
+                    if img:
+                        res = cv2.imdecode(np.frombuffer(base64.b64decode(img["data"]), np.uint8), cv2.IMREAD_COLOR)
+                        h, w = cv2.imread(str(image)).shape[:2]
+                        interp = cv2.INTER_AREA if res.shape[1] >= w else cv2.INTER_LANCZOS4
+                        cv2.imwrite(str(out), cv2.resize(res, (w, h), interpolation=interp))
+                        return str(out)
+                    last = f"{model}: no image in the answer (refused or text-only): " + r.text[:300]
+                else:
+                    last = f"{model} HTTP {r.status_code}: {r.text[:300]}"
+                    if r.status_code in (403, 404):
+                        break  # try fallback model if available
+                    if r.status_code not in (429, 500, 502, 503, 504):
+                        break
+                await asyncio.sleep(4 * (attempt + 1))
+    raise RuntimeError(f"Gemini image edit failed: {last}")
+
+
+async def image_edit(image: str | Path, prompt: str, out: str | Path, refs: list[str] | None = None,
+                     seed: int = 0) -> str:
+    """Instruction edit of one frame -> out (same size as image). Nano Banana via the Gemini API when configured
+    (no GPU needed), falling back to the local FLUX.2 [klein] 4B worker (envs/venv_edit)."""
+    if image_edit_backend().startswith("gemini"):
+        try:
+            return await _gemini_image_edit(image, prompt, out, list(refs or []))
+        except Exception as e:
+            if EDIT_BACKEND == "gemini" or not venv_python_exists("venv_edit"):
+                raise
+            print(f"[image_edit] {e}; falling back to local FLUX.2 klein")
+    args = ["--image", image, "--prompt", prompt, "--out", out, "--seed", str(seed)]
+    for r in refs or []:
+        args += ["--ref", r]
+    await run_in_venv("venv_edit", WORKERS / "run_image_edit.py", *args)
+    return str(out)
+
+
+def venv_python_exists(venv: str) -> bool:
+    return (ENVS / venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")).exists()
+
+
 async def track_cotracker(clip: str, box, out_json: str | Path) -> list[np.ndarray]:
     """CoTracker3 plane tracking on a proxy clip -> per-frame (4,2) corners in clip pixels."""
     await run_in_venv("venv_cotracker", WORKERS / "run_cotracker.py", "--video", clip, "--box", _box_arg(box),

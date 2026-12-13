@@ -50,8 +50,9 @@ describe('extractPlacementBrief', () => {
   });
 });
 
-describe('mock agent replies', () => {
+describe('agent replies', () => {
   const run = async (text: string) => {
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline'))); // local model down: scripted guide
     vi.useFakeTimers();
     let out = '';
     const p = createAgentService().streamResponse(
@@ -62,8 +63,28 @@ describe('mock agent replies', () => {
     await vi.runAllTimersAsync();
     await p;
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     return out;
   };
+
+  it('streams the local model reply when it is up', async () => {
+    const sent: { body: string }[] = [];
+    vi.stubGlobal('fetch', (_url: string, init: { body: string }) => {
+      sent.push(init);
+      const chunks = ['Brief-ul e ', 'gata.'].map((t) => new TextEncoder().encode(t));
+      return Promise.resolve({ ok: true, body: { getReader: () => ({ read: async () => (chunks.length ? { done: false, value: chunks.shift() } : { done: true, value: undefined }) }) } });
+    });
+    const tokens: string[] = [];
+    let out = '';
+    await createAgentService().streamResponse([user('Logo pe tricoul creatorului')],
+      { conversationId: 'c', role: 'brand', materials: createDefaultMaterialsState() },
+      { signal: new AbortController().signal, onToken: (t) => tokens.push(t), onDone: (t) => (out = t), onError: () => {} });
+    vi.unstubAllGlobals();
+    expect(out).toBe('Brief-ul e gata.');
+    const body = JSON.parse(sent[0].body);
+    expect(body.messages).toEqual([{ role: 'user', content: 'Logo pe tricoul creatorului' }]);
+    expect(body.brief['loc în cadru']).toBe('pe tricoul creatorului');
+  });
 
   it('asks for the missing placement fields and never talks about money', async () => {
     const reply = await run('Brief pentru un festival de muzică');

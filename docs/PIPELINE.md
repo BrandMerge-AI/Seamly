@@ -30,6 +30,9 @@ This is the end-to-end data flow for turning a creator's video into a sponsored 
 
 ## 2. Overview
 
+> Since 2026-12-13 the generative steps (C, E2, G) can run on the Gemini API instead of the heavy node, with
+> everything else still local: see `docs/GEMINI_CLOUD.md`. The diagram below is the heavy-node route.
+
 ```mermaid
 sequenceDiagram
   participant UI

@@ -6,6 +6,30 @@ import {
   StreamSimulationMode,
 } from '../types/agent';
 import { extractPlacementBrief, PlacementBrief } from './briefService';
+import { AUTH_API_URL } from '../context/AuthContext';
+
+/** Reply from the local model (Qwen3 4B in LM Studio, via the API's /agent/chat). null = model offline. */
+async function localModelStream(messages: AgentMessage[], context: AgentContext, signal: AbortSignal): Promise<ReadableStreamDefaultReader<Uint8Array> | null> {
+  const b = extractPlacementBrief(messages, context.materials);
+  const token = localStorage.getItem('seamly_token');
+  let res: Response;
+  try {
+    res = await fetch(AUTH_API_URL + '/agent/chat', {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({
+        role: context.role,
+        brief: { produs: b.product, 'loc în cadru': b.surface, moment: b.timing, public: b.audience, 'brand safety': b.safety },
+        messages: messages.filter((m) => m.content.trim() && m.status !== 'error').slice(-20)
+          .map((m) => ({ role: m.sender === 'agent' ? 'assistant' : 'user', content: m.content.slice(0, 4000) })),
+      }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    return null;
+  }
+  return res.ok && res.body ? res.body.getReader() : null;
+}
 
 export interface AgentErrorInfo {
   code: AgentErrorCode;
@@ -228,10 +252,35 @@ export function createAgentService(
         return;
       }
 
-      const fullGenerated = buildMockReply(messages, context, isContinuation);
-      const segments = tokenizeWithPunctuation(fullGenerated);
       let accumulated = options.initialPrefix ?? '';
       let sentenceBuffer = '';
+      const emit = (token: string) => {
+        accumulated += token;
+        sentenceBuffer += token;
+        options.onToken(token, accumulated);
+        if (/[.!?]\s*$/.test(sentenceBuffer) || sentenceBuffer.includes('\n\n')) {
+          if (sentenceBuffer.trim() && options.onSentence) options.onSentence(sentenceBuffer.trim());
+          sentenceBuffer = '';
+        }
+      };
+
+      // Real replies come from the local model; the scripted guide below only runs when it is offline.
+      const reader = mode === 'normal' && !isContinuation ? await localModelStream(messages, context, controller.signal) : null;
+      if (reader) {
+        const decoder = new TextDecoder();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const text = decoder.decode(value, { stream: true });
+          if (text) emit(text);
+        }
+        if (sentenceBuffer.trim() && options.onSentence) options.onSentence(sentenceBuffer.trim());
+        options.onDone(accumulated);
+        return;
+      }
+
+      const fullGenerated = buildMockReply(messages, context, isContinuation);
+      const segments = tokenizeWithPunctuation(fullGenerated);
       const stopAtIndex =
         mode === 'mid_stream_interrupt' ? Math.max(4, Math.floor(segments.length * 0.45)) : -1;
 
@@ -250,18 +299,7 @@ export function createAgentService(
 
         const seg = segments[i];
         await sleepWithSignal(seg.pauseMs, controller.signal);
-
-        accumulated += seg.token;
-        sentenceBuffer += seg.token;
-        options.onToken(seg.token, accumulated);
-
-        if (/[.!?]\s*$/.test(sentenceBuffer) || sentenceBuffer.includes('\n\n')) {
-          const cleanSentence = sentenceBuffer.trim();
-          if (cleanSentence && options.onSentence) {
-            options.onSentence(cleanSentence);
-          }
-          sentenceBuffer = '';
-        }
+        emit(seg.token);
       }
 
       if (sentenceBuffer.trim() && options.onSentence) {

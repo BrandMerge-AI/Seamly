@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { AlertTriangle, Check, Loader2, X } from 'lucide-react';
-import { STAGE_LABELS, TIMELINE_2D, TIMELINE_3D, type Stage } from '../../lib/gateway';
+import { STAGE_LABELS, TIMELINE_2D, TIMELINE_3D, TIMELINE_CLOUD, type Stage } from '../../lib/gateway';
 
 export interface Progress {
   stage: Stage | 'uploading';
@@ -13,13 +13,14 @@ export interface Progress {
 export const ProcessingStep: React.FC<{
   progress: Progress;
   twoD: boolean;
+  cloud?: boolean;
   demo: boolean;
   error: string;
   onCancel: () => void;
   onRetry: () => void;
   onDemo: () => void;
-}> = ({ progress, twoD, demo, error, onCancel, onRetry, onDemo }) => {
-  const list = twoD || progress.seen.includes('cotracker3_2d_tracking') ? TIMELINE_2D : TIMELINE_3D;
+}> = ({ progress, twoD, cloud, demo, error, onCancel, onRetry, onDemo }) => {
+  const list = cloud ? TIMELINE_CLOUD : twoD || progress.seen.includes('cotracker3_2d_tracking') ? TIMELINE_2D : TIMELINE_3D;
   const curIdx = progress.stage === 'uploading' ? -1 : list.indexOf(progress.stage as Stage);
   const done = progress.stage === 'completed';
   const label = progress.stage === 'uploading' ? 'Încărcare video pe gateway' : STAGE_LABELS[progress.stage].label;

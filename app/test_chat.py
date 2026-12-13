@@ -9,7 +9,7 @@ os.environ["SEAMLY_DB"] = str(TMP / "test.db")  # before app.db creates its engi
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import chat_routes  # noqa: E402
+from app import agent_routes, chat_routes  # noqa: E402
 from app.auth import router as auth_router  # noqa: E402
 from app.db import init_db  # noqa: E402
 from app.platform_routes import router as platform_router  # noqa: E402
@@ -19,6 +19,7 @@ app = FastAPI()
 app.include_router(auth_router)
 app.include_router(platform_router)
 app.include_router(chat_routes.router)
+app.include_router(agent_routes.router)
 init_db()
 c = TestClient(app)
 
@@ -127,7 +128,67 @@ def test_accounts():
     assert login(derived).status_code == 429
 
 
+def test_generation():
+    """Generate button -> gateway job -> finished video saved into the conversation (gateway faked: no API cost)."""
+    brand, creator = account("brand", "genbrand"), account("partner", "gencreator")
+    keys(brand, "G"); keys(creator, "H")
+    cid = c.post("/chat/conversations", json={"user_id": creator["id"]}, headers=h(brand)).json()["id"]
+    gen = lambda acc: c.post(f"/chat/conversations/{cid}/generate", headers=h(acc))  # noqa: E731
+    assert gen(creator).status_code == 403  # billed to the sponsor
+    assert gen(brand).status_code == 422  # no video / photo yet
+    c.post(f"/chat/conversations/{cid}/assets", files=[("files", ("p.png", b"\x89PNG x", "image/png"))], headers=h(brand))
+    c.post(f"/chat/conversations/{cid}/video", files={"file": ("v.mp4", b"\0\0\0 ftypmp4", "video/mp4")}, headers=h(creator))
+
+    class R:  # minimal httpx.Response stand-in
+        def __init__(self, code, body=None, content=b""):
+            self.status_code, self._body, self.content, self.text = code, body, content, str(body)
+
+        def json(self):
+            return self._body
+
+    sent, state = {}, {"status": "running", "percent": 40, "message": "Nano Banana 3...", "final_qa": None}
+
+    def fake(method, path, **kw):
+        if method == "POST":
+            sent.update(kw["json"])
+            return R(200, {"job_id": "abc123"})
+        if path.endswith("video/customized"):
+            return R(200, content=b"MP4DATA")
+        return R(200, state)
+    chat_routes._gateway = fake
+
+    b = gen(brand).json()["brief"]
+    assert b["generation"]["status"] == "running" and Path(sent["video_path"]).is_file() and Path(sent["brand_image_path"]).is_file()
+    assert gen(brand).status_code == 409  # no double billing
+    poll = lambda acc: c.get(f"/chat/conversations/{cid}/generation", headers=h(acc)).json()["brief"]  # noqa: E731
+    assert poll(creator)["generation"]["percent"] == 40
+    state.update(status="completed", percent=100, final_qa={"qa_passed": False, "temporal_seam_notes": "lighting"})
+    done = poll(creator)
+    assert done["generation"]["status"] == "done" and done["result"]["qa_notes"] == "lighting"
+    assert c.get(done["result"]["url"]).content == b"MP4DATA"  # signed link to the saved video
+    poll(brand)  # polling again must not post the result twice
+    kinds = [m["kind"] for m in c.get(f"/chat/conversations/{cid}/messages", headers=h(brand)).json()]
+    assert kinds.count("result") == 1 and kinds.count("generation") == 1, kinds
+    [res] = [m for m in c.get(f"/chat/conversations/{cid}/messages", headers=h(brand)).json() if m["kind"] == "result"]
+    assert res["sender_user_id"] is None and res["attachment_url"].startswith("/chat/files/")  # system: both notified
+    # a restarted gateway forgets jobs: the chat says so instead of spinning forever
+    gen(brand)
+    chat_routes._gateway = lambda m, p, **kw: R(404, {"error": "not found"}) if m == "GET" else fake(m, p, **kw)
+    assert poll(brand)["generation"]["status"] == "failed"
+
+
+def test_agent_offline():
+    """The agent route needs a login and says 503 (web app falls back to the scripted guide) when the model is down."""
+    agent_routes.LLM_URL = "http://127.0.0.1:9"  # nothing listens there
+    body = {"messages": [{"role": "user", "content": "salut"}]}
+    assert c.post("/agent/chat", json=body).status_code == 401
+    assert c.post("/agent/chat", json=body, headers=h(account("brand", "agentuser"))).status_code == 503
+    assert c.get("/agent/status").json()["online"] is False
+
+
 if __name__ == "__main__":
     test_chat_and_brief()
     test_accounts()
+    test_generation()
+    test_agent_offline()
     print("ok")

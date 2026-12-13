@@ -2,7 +2,8 @@
 
 A sponsor (role `brand`) and a creator (role `partner`) talk before any video work starts. The **Studio** button
 in a conversation opens the brief: the sponsor's requirements and product photos, and the creator's finished
-video. The AI placement step (Nano Banana, later) will read the brief; until then its button is disabled.
+video. When there is a video and at least one photo, the sponsor's **Generează plasarea** sends the brief to the
+placement pipeline and the finished video comes back into the conversation (see *Generating the placement* below).
 
 | Piece | Where |
 |---|---|
@@ -97,3 +98,18 @@ must be running; the serve entry survives reboots, they do not.
 - The session token is in `localStorage` (an XSS bug could use it, but could not read the non-extractable key).
 - Imported (unclaimed) creators have no key, so sponsors can prepare a brief but not message them until a claim flow exists.
 - Demo accounts use the seeded public password: fine for the jury demo, never for real data.
+
+## Generating the placement (2026-12-13)
+
+- `POST /chat/conversations/{cid}/generate` (sponsor only, it is billed to the sponsor): needs `brief.video` and an
+  asset, 409 while one is running. Sends the gateway (`SEAMLY_GATEWAY_URL`, default `http://127.0.0.1:8000`) the
+  absolute paths of the creator's video and the first photo, plus product + placement + requirements as the request.
+  Stores `brief.generation = {job_id, status, percent, message}` and posts a `generation` message.
+- `GET /chat/conversations/{cid}/generation` (both sides): asks the gateway for progress. On completion it downloads
+  the video into `chat_files/{cid}/result/`, sets `brief.result = {url, qa_passed, qa_notes, engines}` (URL signed
+  like the other brief files) and posts a `result` message with no sender, so both sides are notified. A gateway
+  that forgot the job (restart) marks it failed. A lock makes sure only one poll does the completion.
+- There is no background worker: the open Studio panel polls every 4 s, and the global notification poll also
+  advances any running generation, so it finishes even if nobody keeps the panel open.
+- The result is shown with an honest QA line: "Verificarea automată a trecut" or "De verificat de un om".
+- The pipeline itself: `docs/GEMINI_CLOUD.md`.

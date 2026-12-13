@@ -252,7 +252,7 @@ export const StudioPage: React.FC = () => {
                 {step === 1 && (
                   <BriefStep client={gw.client} online={gw.online === 'online'} brief={brief} onChange={setBrief} onBack={() => setStep(0)} onStart={() => (gw.online === 'online' && video ? runReal() : runDemo())} />
                 )}
-                {step === 2 && <ProcessingStep progress={progress} twoD={!demo && brief.pipeline === 'cotracker_2d_fast'} demo={demo} error={error} onCancel={cancel} onRetry={() => setStep(1)} onDemo={runDemo} />}
+                {step === 2 && <ProcessingStep progress={progress} twoD={!demo && brief.pipeline === 'cotracker_2d_fast'} cloud={!demo && gw.health?.engines?.backend === 'gemini_api'} demo={demo} error={error} onCancel={cancel} onRetry={() => setStep(1)} onDemo={runDemo} />}
                 {step === 3 && result && <ResultStep r={result} onRestart={restart} />}
               </motion.div>
             </AnimatePresence>
