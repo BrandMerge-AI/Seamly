@@ -423,10 +423,10 @@ class GatewayOrchestrator:
                         self._jobs[job_id]["outputs"]["preview_jpg"] = str(preview_jpg_saved)
 
                 if routing == "gemini_omni_cloud":
-                    # Gemini API: Nano Banana keyframes + Omni 1.2 Flash, at the chunk's own resolution/fps/length
+                    # Gemini Interactions API: Full Nano Banana 3 anchors + Omni 1.2 Flash direct video edit
                     self._emit_progress(
                         job_id, "wan21_vace_inpainting", base_pct + 8,
-                        f"[{c_id} {idx}/{len(chunks)}] Gemini: integrating '{sponsor.brand_name}' (Nano Banana + Omni)..."
+                        f"[{c_id} {idx}/{len(chunks)}] Gemini: integrating '{sponsor.brand_name}' ({gemini_cloud.route_label()})..."
                     )
                     edited_native, vace_driver_used = gemini_cloud.edit_chunk(
                         src_chunk_native, c_dir / "edited_native.mp4", c_dir / "gemini", edit_plan["vace_inpaint_prompt"],

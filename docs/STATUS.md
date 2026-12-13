@@ -168,3 +168,11 @@ stops following the job. `seamly-web/` (a separate attempt, not merged) is not p
 - Gateway: the local model turns the brief into an English prompt; catalog routing fixed for English briefs.
 - Agent: told "the brief is ready" as the last message; before, the 4B model sometimes contradicted the page.
 - Found: the Gemini Omni route regenerates motion between keyframes (lip sync lost); see `docs/GEMINI_CLOUD.md`.
+
+### Full Gemini Interactions API upgrade (2026-12-13, late night)
+
+- Replaced the abandoned `keyframe_track` workaround with the proper Gemini Interactions API pipeline (`docs/GEMINI_CLOUD.md`):
+  - `engine/dispatcher.py`: Full Nano Banana on `POST /v1beta/interactions` (`gemini-nano-banana-3` → `gemini-nano-banana-2.1` → `gemini-3-pro-image` → `gemini-3.1-flash-image`) with matched `aspect_ratio`, `2K`/`4K` `image_size`, configurable `thinking_level`, multi-reference fusion, and multi-turn `previous_interaction_id` chaining.
+  - `engine/omni_video.py`: `ask_neon` migrated to Interactions API (Gemini 4 Neon → Argon → 3.8 Flash); added official Gemini Files API resumable upload + cleanup (`upload_video_file`, `delete_gemini_file`) and direct uploaded-video editing (`render_omni_video_edit`) pairing each ≤ 15 s source video window with its Full Nano Banana 3 `2K` visual anchor + sponsor reference image(s).
+  - `gateway/gemini_cloud.py` & `gateway/gateway_server.py`: default `GEMINI_VIDEO_ROUTE=video_edit` (no silent fallback to low-quality workarounds; optional `GEMINI_VIDEO_ROUTE=keyframe_bridge` kept cleanly upgraded).
+  - Offline test suite: `tests/test_gemini_pipeline.py` (zero paid API calls; ready for live test with Raul).

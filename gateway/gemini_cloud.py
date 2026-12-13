@@ -1,13 +1,14 @@
-"""Gemini API backend for the Studio gateway: replaces the 16 GB heavy node (LM Studio + Wan 2.1 VACE) with
-Google's hosted models, so a job needs no local AI model and no GPU.
+"""Gemini Interactions API backend for the Studio gateway: replaces the 16 GB heavy node (LM Studio + Wan 2.1 VACE)
+with Google's hosted multimodal models, so a job needs no local AI model and no GPU.
 
-  plan_and_comply  -> Gemini director (vision): brand safety + where/how the sponsor goes, same EditPlanJSON shape
-  edit chunk       -> engine/omni_video.render_omni_clip_edit: Nano Banana edits keyframes, Omni 1.2 Flash
-                      animates between them (images in, never the uploaded video: allowed in the EEA)
-  final_qa         -> Gemini director looks at a rendered frame
+  plan_and_comply  -> Gemini 4 Neon (Interactions API): brand safety + where/how the sponsor goes, EditPlanJSON shape
+  edit_chunk       -> Full Nano Banana 3 (Interactions API, 2K, high thinking, native aspect ratio, multi-turn)
+                      + Gemini Omni 1.2 Flash direct uploaded-video editing via Files API (default: video_edit),
+                      preserving faces, lip sync, motion and camera path; optional GEMINI_VIDEO_ROUTE=keyframe_bridge
+  final_qa         -> Gemini 4 Neon (Interactions API) inspects a mid-chunk rendered frame
 
-Enabled when GEMINI_API_KEY is set (repo-root .env). Billed to that key: ~$0.07 per output second at 720p,
-so GEMINI_MAX_EDIT_SEC (default 30) caps how much of a video one job edits.
+Enabled when GEMINI_API_KEY is set (repo-root .env). Omni bills ~$0.07 per output second at 720p plus a few cents
+per Nano Banana 2K anchor, so GEMINI_MAX_EDIT_SEC (default 30) caps how much of a video one job edits.
 """
 from __future__ import annotations
 
@@ -53,11 +54,32 @@ def enabled() -> bool:
     return bool(dispatcher.gemini_api_key())
 
 
+def video_route() -> str:
+    """Resolve the active Gemini video editing route:
+      - `video_edit` (default): Files API uploaded-video editing with Omni 1.2 Flash + Full Nano Banana 3 anchors.
+      - `keyframe_bridge` (alias `omni`): image-only multi-turn Nano Banana 3 boundary keyframes bridged by Omni.
+    """
+    raw = os.environ.get("GEMINI_VIDEO_ROUTE", "video_edit").strip().lower()
+    if raw in ("keyframe_bridge", "omni", "bridge"):
+        return "keyframe_bridge"
+    return "video_edit"
+
+
+def route_label() -> str:
+    if video_route() == "keyframe_bridge":
+        return "Full Nano Banana 3 + Omni 1.2 Flash (keyframe bridge)"
+    return "Full Nano Banana 3 + Omni 1.2 Flash (direct video edit)"
+
+
 def describe() -> Dict[str, Any]:
     return {
         "status": "ok" if enabled() else "no_key",
+        "api": "interactions",
+        "video_route": video_route(),
         "director": dispatcher.GEMINI_DIRECTOR_MODEL,
         "image_model": dispatcher.GEMINI_IMAGE_MODEL,
+        "image_size": dispatcher.GEMINI_IMAGE_SIZE,
+        "image_thinking": dispatcher.GEMINI_IMAGE_THINKING,
         "video_model": dispatcher.GEMINI_VIDEO_MODEL,
         "resolution": dispatcher.OMNI_RESOLUTION,
         "max_edit_sec": MAX_EDIT_SEC,
@@ -69,8 +91,8 @@ def _json(txt: str) -> Dict[str, Any]:
     return json.loads(m.group(0) if m else txt)
 
 
-def _img_part(b64: str) -> dict:
-    return {"inline_data": {"mime_type": "image/jpeg", "data": b64}}
+def _img_part(b64: str, mime_type: str = "image/jpeg") -> dict:
+    return {"type": "image", "mime_type": mime_type, "data": b64}
 
 
 def _chunks(start: float, end: float, size: float) -> List[Dict[str, Any]]:
@@ -103,13 +125,13 @@ def plan_and_comply(payload: Dict[str, Any]) -> Dict[str, Any]:
             f"{payload.get('adspot_duration', 'auto')} (auto = the best continuous scene, at most {MAX_EDIT_SEC:.0f}s).")
     parts: List[dict] = []
     if payload.get("storyboard_jpeg_b64"):
-        parts += [{"text": "Storyboard:"}, _img_part(payload["storyboard_jpeg_b64"])]
+        parts += [{"type": "text", "text": "Storyboard:"}, _img_part(payload["storyboard_jpeg_b64"])]
     if payload.get("key_frame_jpeg_b64"):
-        parts += [{"text": "Key frame:"}, _img_part(payload["key_frame_jpeg_b64"])]
+        parts += [{"type": "text", "text": "Key frame:"}, _img_part(payload["key_frame_jpeg_b64"])]
     if sp.get("reference_image_path") and Path(sp["reference_image_path"]).exists():
         ref = base64.b64encode(Path(sp["reference_image_path"]).read_bytes()).decode("ascii")
-        parts += [{"text": "Sponsor reference image:"}, {"inline_data": {"mime_type": "image/png", "data": ref}}]
-    parts.append({"text": text})
+        parts += [{"type": "text", "text": "Sponsor reference image:"}, _img_part(ref, mime_type="image/png")]
+    parts.append({"type": "text", "text": text})
     raw, model = asyncio.run(ask_neon(parts, system_instruction=_PLAN_SYSTEM, json_mode=True, timeout=120.0))
     d = _json(raw)
 
@@ -152,12 +174,19 @@ def plan_and_comply(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 def edit_chunk(src_native: Path, out_mp4: Path, workdir: Path, instruction: str, brand_png: Optional[Path],
                progress: Optional[Callable[[str], None]] = None) -> tuple[Path, str]:
-    """Edit one native-resolution chunk in the cloud -> (edited mp4 at the chunk's size/fps/length, engine name)."""
-    from omni_video import render_omni_clip_edit
-
+    """Edit one native-resolution chunk -> (edited mp4 at the chunk's size/fps/length, engine name)."""
     refs = [str(brand_png)] if brand_png and Path(brand_png).exists() else []
-    out, driver = asyncio.run(render_omni_clip_edit(str(src_native), str(src_native), instruction, str(out_mp4),
-                                                    str(workdir), refs=refs, progress_cb=progress))
+    if video_route() == "keyframe_bridge":
+        from omni_video import render_omni_clip_edit
+
+        out, driver = asyncio.run(render_omni_clip_edit(str(src_native), str(src_native), instruction, str(out_mp4),
+                                                        str(workdir), refs=refs, progress_cb=progress))
+        return Path(out), driver
+
+    from omni_video import render_omni_video_edit
+
+    out, driver = asyncio.run(render_omni_video_edit(str(src_native), str(src_native), instruction, str(out_mp4),
+                                                     str(workdir), refs=refs, progress_cb=progress))
     return Path(out), driver
 
 

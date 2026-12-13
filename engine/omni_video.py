@@ -1,15 +1,16 @@
-"""Direct AI video generation, stateful multi-turn video editing/extension, and keyframe-bridged
-generative clip re-synthesis powered by Gemini Omni 1.2 Flash + Gemini 4 Neon + Nano Banana 3.
+"""Direct AI video generation, direct uploaded-video editing (Files API + Full Nano Banana 3 anchors +
+Gemini Omni 1.2 Flash), stateful multi-turn editing/extension, and optional dual-keyframe bridge.
 
-Supports both short showcase clips (3-15s) and long-form videos up to 5 minutes (300s+):
-  1. Direct generation (`generate_direct_video`, 3s-300s): single-call Omni 1.2 Flash for <=15s, and
-     Gemini 4 Neon multi-chapter screenplay + last-frame/anchor-chained 15s macro-windows for 16s-300s
-     (bypassing Omni's 30s stateful extension ceiling while keeping character, product, motion & audio coherent).
-  2. Stateful multi-turn video editing & extension (`edit_omni_interaction` + long-form tail chaining).
-  3. Streaming, constant-memory generative clip editing (`render_omni_clip_edit`, up to 5+ minutes / 4K):
-     streams 36x64 thumbnails for cut detection (<5 MB RAM), seeks boundary keyframes without decoding full
-     4K streams into RAM, supports 10s dual-keyframe pose-locked windows or 15s macro-windows, runs bounded
-     parallel Nano Banana 3 + Omni 1.2 Flash workers, and stitches via lossless FFmpeg concat demuxer.
+Supports both short clips (3-15s) and long-form videos up to 5 minutes (300s+):
+  1. Direct video-to-video editing (`render_omni_video_edit`, default cloud route):
+     splits along scene cuts into <=15s windows, edits a high-res (2K) Nano Banana 3 anchor frame per window
+     chained via `previous_interaction_id` for brand/placement consistency, uploads each video window via
+     the Gemini Files API, and edits the actual creator footage directly with Omni 1.2 Flash + reference images.
+  2. Direct generation (`generate_direct_video`, 3s-300s): single-call Omni 1.2 Flash for <=15s, and
+     Gemini 4 Neon multi-chapter screenplay + last-frame/anchor-chained 15s macro-windows for 16s-300s.
+  3. Stateful multi-turn video editing & extension (`edit_omni_interaction`).
+  4. Optional image-only dual-keyframe bridge (`render_omni_clip_edit`): multi-turn Nano Banana 3 boundary
+     keyframes bridged by Omni 1.2 Flash (`GEMINI_VIDEO_ROUTE=keyframe_bridge`).
 """
 from __future__ import annotations
 
@@ -34,6 +35,8 @@ from slicer import FFMPEG, _matrix, encode_args, probe, read_frames, run
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 FILES_URL = "https://generativelanguage.googleapis.com/v1beta/files"
+FILES_UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files"
+API_REVISION = dispatcher.GEMINI_API_REVISION
 
 MIN_SHOT_FRAMES = 6
 CUT_THRESHOLD = 38.0
@@ -79,46 +82,83 @@ def _interaction_image_part(path_or_rgb: str | Path | np.ndarray, max_side: int 
     return {"type": "image", "mime_type": mime, "data": base64.b64encode(raw).decode("ascii")}
 
 
+def _to_interaction_input(parts: list[dict]) -> list[dict]:
+    """Normalize both Interactions API blocks (`type: image|text|video`) and legacy `inline_data` parts."""
+    out: list[dict] = []
+    for p in parts:
+        if not isinstance(p, dict):
+            continue
+        if "type" in p:
+            out.append(p)
+        elif "inline_data" in p:
+            d = p["inline_data"]
+            out.append({"type": "image", "mime_type": d.get("mime_type", "image/jpeg"), "data": d.get("data", "")})
+        elif "text" in p:
+            out.append({"type": "text", "text": p["text"]})
+    return out
+
+
 async def ask_neon(parts: list[dict], system_instruction: str = "", json_mode: bool = False,
                    timeout: float = 90.0) -> tuple[str, str]:
-    """Query Gemini 4 Neon (`gemini-4-neon`) with automatic fallback to fast Flash models."""
+    """Query Gemini 4 Neon (`gemini-4-neon`) via the Interactions API with fallback to current Gemini 4/3.8 models."""
     key = dispatcher.gemini_api_key()
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set")
 
     candidates = []
-    for m in (dispatcher.GEMINI_DIRECTOR_MODEL, "gemini-4-neon", "gemini-3.8-flash", "gemini-2.5-flash"):
+    for m in (dispatcher.GEMINI_DIRECTOR_MODEL, "gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"):
         if m and m not in candidates:
             candidates.append(m)
 
-    gen_cfg: dict = {"temperature": 0.2}
-    if json_mode:
-        gen_cfg["responseMimeType"] = "application/json"
-
-    body: dict = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
-    if system_instruction:
-        body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+    input_blocks = _to_interaction_input(parts)
+    headers = {
+        "x-goog-api-key": key,
+        "Content-Type": "application/json",
+        "Api-Revision": API_REVISION,
+    }
 
     last_err = ""
     async with httpx.AsyncClient(timeout=timeout) as client:
         for model in candidates:
-            url = f"{MODELS_URL}/{model}:generateContent"
+            body: dict = {
+                "model": model,
+                "input": input_blocks,
+                "generation_config": {"temperature": 0.2, "thinking_level": "medium"},
+            }
+            if system_instruction:
+                body["system_instruction"] = system_instruction
+            if json_mode:
+                body["response_format"] = {"type": "text", "mime_type": "application/json"}
+
             for attempt in range(2):
                 try:
-                    r = await client.post(url, headers={"x-goog-api-key": key}, json=body)
+                    r = await client.post(INTERACTIONS_URL, headers=headers, json=body)
                 except Exception as exc:
                     last_err = f"{model}: {exc}"
                     break
                 if r.status_code == 200:
-                    cands = r.json().get("candidates") or []
-                    if cands:
-                        cparts = (cands[0].get("content") or {}).get("parts") or []
-                        txt = "".join(p.get("text", "") for p in cparts if not p.get("thought")).strip()
-                        if txt:
-                            return txt, model
+                    data = r.json()
+                    iid = data.get("id") or ""
+                    status = (data.get("status") or "").lower()
+                    poll_t0 = time.time()
+                    while status in ("in_progress", "queued", "processing", "pending") and iid and time.time() - poll_t0 < timeout:
+                        await asyncio.sleep(1.5)
+                        pr = await client.get(
+                            f"{INTERACTIONS_URL}/{iid}",
+                            headers={"x-goog-api-key": key, "Api-Revision": API_REVISION},
+                        )
+                        pr.raise_for_status()
+                        data = pr.json()
+                        status = (data.get("status") or "").lower()
+                    txt = dispatcher._extract_interaction_text(data)
+                    if txt:
+                        return txt, model
                     last_err = f"{model}: empty response"
                     break
                 last_err = f"{model} HTTP {r.status_code}: {r.text[:300]}"
+                if r.status_code == 400 and "thinking_level" in (body.get("generation_config") or {}):
+                    body["generation_config"].pop("thinking_level", None)
+                    continue
                 if r.status_code in (429, 500, 502, 503, 504) and attempt == 0:
                     await asyncio.sleep(3)
                     continue
@@ -413,6 +453,94 @@ async def neon_analyze_generated_video(proxy_mp4: str | Path, prompt: str, brand
     }
 
 
+async def upload_video_file(
+    client: httpx.AsyncClient,
+    video_path: str | Path,
+    key: str,
+    display_name: str = "seamly_window.mp4",
+    mime_type: str = "video/mp4",
+) -> tuple[str, str]:
+    """Upload a video clip via the Gemini Files API resumable protocol and wait until state == ACTIVE.
+
+    Returns `(file_uri, file_name)` (where `file_name` is e.g. `files/abc123` for cleanup).
+    """
+    raw = Path(video_path).read_bytes()
+    num_bytes = len(raw)
+    if num_bytes == 0:
+        raise ValueError(f"Cannot upload empty video file: {video_path}")
+
+    start_headers = {
+        "x-goog-api-key": key,
+        "X-Goog-Upload-Protocol": "resumable",
+        "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": str(num_bytes),
+        "X-Goog-Upload-Header-Content-Type": mime_type,
+        "Content-Type": "application/json",
+    }
+    r_start = await client.post(FILES_UPLOAD_URL, headers=start_headers, json={"file": {"display_name": display_name}})
+    if r_start.status_code not in (200, 201):
+        raise RuntimeError(f"Files API upload start failed HTTP {r_start.status_code}: {r_start.text[:400]}")
+
+    upload_url = r_start.headers.get("x-goog-upload-url")
+    if not upload_url:
+        raise RuntimeError("Files API upload start missing X-Goog-Upload-URL header")
+
+    r_up = await client.post(
+        upload_url,
+        headers={
+            "Content-Length": str(num_bytes),
+            "X-Goog-Upload-Offset": "0",
+            "X-Goog-Upload-Command": "upload, finalize",
+        },
+        content=raw,
+    )
+    if r_up.status_code not in (200, 201):
+        raise RuntimeError(f"Files API upload finalize failed HTTP {r_up.status_code}: {r_up.text[:400]}")
+
+    info = r_up.json()
+    fobj = info.get("file") if isinstance(info.get("file"), dict) else info
+    file_uri = fobj.get("uri") or ""
+    file_name = fobj.get("name") or ""
+    state = (fobj.get("state") or "").upper()
+    if not file_uri or not file_name:
+        raise RuntimeError(f"Files API upload returned incomplete metadata: {r_up.text[:400]}")
+
+    t0 = time.time()
+    while state in ("PROCESSING", "STATE_UNSPECIFIED", "") and time.time() - t0 < 180:
+        await asyncio.sleep(2.5)
+        st = await client.get(
+            f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
+            headers={"x-goog-api-key": key},
+        )
+        if st.status_code != 200:
+            raise RuntimeError(f"Files API status check failed HTTP {st.status_code}: {st.text[:300]}")
+        sj = st.json()
+        state = (sj.get("state") or "").upper()
+        if state == "ACTIVE":
+            file_uri = sj.get("uri") or file_uri
+            break
+        if state == "FAILED":
+            raise RuntimeError(f"Files API processing failed for {file_name}: {st.text[:400]}")
+
+    if state != "ACTIVE":
+        raise RuntimeError(f"Files API file {file_name} did not become ACTIVE (state={state})")
+    return file_uri, file_name
+
+
+async def delete_gemini_file(client: httpx.AsyncClient, file_name: str, key: str) -> None:
+    """Best-effort cleanup of a temporary Files API upload."""
+    if not file_name:
+        return
+    try:
+        await client.delete(
+            f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
+            headers={"x-goog-api-key": key},
+            timeout=15.0,
+        )
+    except Exception:
+        pass
+
+
 async def _download_omni_uri(client: httpx.AsyncClient, uri: str, key: str) -> bytes:
     """Poll Files API if needed and download a video returned via URI delivery."""
     m = re.search(r"files/([A-Za-z0-9_-]+)", uri)
@@ -444,8 +572,9 @@ async def omni_create_interaction(
     resolution: str | None = None,
     previous_interaction_id: str | None = None,
     task: str | None = None,
+    force_uri_delivery: bool = False,
 ) -> dict:
-    """Execute one Gemini Omni 1.2 Flash video generation / stateful edit interaction (3..15s) and write `out_mp4`."""
+    """Execute one Gemini Omni 1.2 Flash video generation / direct video edit / stateful edit interaction."""
     key = dispatcher.gemini_api_key()
     if not key:
         raise RuntimeError("GEMINI_API_KEY is required for Gemini Omni video generation")
@@ -460,7 +589,7 @@ async def omni_create_interaction(
         rf["duration"] = f"{int(np.clip(duration_sec, 3, MAX_NATIVE_GEN_SEC))}s"
     if aspect_ratio in ("9:16", "16:9"):
         rf["aspect_ratio"] = aspect_ratio
-    if res in ("1080p", "4k") or (duration_sec and duration_sec >= 12 and res != "360p"):
+    if force_uri_delivery or res in ("1080p", "4k") or (duration_sec and duration_sec >= 12 and res != "360p"):
         rf["delivery"] = "uri"
 
     body: dict = {"model": model, "input": input_payload, "response_format": rf}
@@ -921,6 +1050,255 @@ def _plan_windows(spans: list[tuple[int, int]], total_frames: int, fps: float,
     return windows
 
 
+def _slice_window_video_only(slice_path: str, info: dict, a: int, b: int, out_mp4: Path, max_side: int = 1920) -> Path:
+    """Extract frame range `[a, b)` into a clean audio-free faststart H.264 MP4 for Files API video editing."""
+    n_win = max(1, b - a)
+    fps = float(info["fps"])
+    w, h = int(info["width"]), int(info["height"])
+    vf_parts = [f"trim=start_frame={a}:end_frame={b}", "setpts=PTS-STARTPTS"]
+    if max(w, h) > max_side:
+        s = max_side / max(w, h)
+        tw, th = max(16, round(w * s) // 2 * 2), max(16, round(h * s) // 2 * 2)
+        vf_parts.append(f"scale={tw}:{th}:flags=lanczos")
+    vf_parts.append("setsar=1")
+    run([
+        FFMPEG, "-y", "-v", "error", "-i", slice_path,
+        "-map", "0:v:0", "-an",
+        "-vf", ",".join(vf_parts),
+        "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-r", f"{fps:.6f}", "-movflags", "+faststart",
+        str(out_mp4),
+    ])
+    if not out_mp4.exists() or out_mp4.stat().st_size == 0:
+        raise RuntimeError(f"Failed to slice window [{a}, {b}) ({n_win} frames) from {slice_path}")
+    return out_mp4
+
+
+async def render_omni_video_edit(
+    slice_path: str,
+    proxy_slice_path: str,
+    instruction: str,
+    out: str,
+    workdir: str,
+    refs: list[str] | None = None,
+    resolution: str | None = None,
+    window_sec: float | None = None,
+    progress_cb: ProgressFn = None,
+) -> tuple[str, str]:
+    """Direct video-to-video placement via Gemini Files API + Full Nano Banana 3 anchors + Gemini Omni 1.2 Flash.
+
+    Preserves the creator's real footage (faces, lip sync, hand gestures, camera path, lighting) by uploading
+    each <=15s window directly to Omni 1.2 Flash alongside a high-resolution (2K) Nano Banana 3 visual anchor
+    frame (chained across windows via `previous_interaction_id`) and the sponsor's product reference image(s).
+    """
+    key = dispatcher.gemini_api_key()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is required for direct Gemini video editing")
+
+    wd = Path(workdir)
+    wd.mkdir(parents=True, exist_ok=True)
+    info = await asyncio.to_thread(probe, slice_path)
+    fps = float(info["fps"])
+    H, W = int(info["height"]), int(info["width"])
+    aspect: Literal["9:16", "16:9"] = "9:16" if H >= W else "16:9"
+    nb_aspect = dispatcher.closest_aspect_ratio(W, H)
+    total_frames = int(info["nb_frames"])
+
+    eff_win_sec = float(np.clip(window_sec or dispatcher.OMNI_EDIT_WINDOW_SEC or MAX_NATIVE_GEN_SEC, 3.0, float(MAX_NATIVE_GEN_SEC)))
+
+    _report(progress_cb, f"Detecting scene cuts across {info['duration']:.1f}s ({total_frames} frames)...")
+    shot_spans = await asyncio.to_thread(_stream_shots, proxy_slice_path, total_frames)
+    raw_spans = [(a, b) for a, b in shot_spans if b - a >= MIN_SHOT_FRAMES]
+    windows = _plan_windows(raw_spans, total_frames, fps, eff_win_sec)
+    edit_wins = [(a, b) for a, b, ed in windows if ed]
+    if not edit_wins:
+        raise RuntimeError("Clip too short for Gemini video editing")
+
+    # 1. Extract one anchor frame per editable window (middle of window so the target surface is cleanly visible)
+    anchor_indices = [min(total_frames - 1, max(a, (a + b) // 2)) for a, b in edit_wins]
+    native_bgr = await asyncio.to_thread(_extract_frames_at_indices, slice_path, info, anchor_indices, False, None)
+
+    clean_refs = [str(r) for r in (refs or []) if r and Path(r).exists()][:4]
+    edited_anchors: list[Path] = []
+    prev_iid: str | None = None
+    anchor_model: str | None = None
+    anchor_size: str = dispatcher.resolve_image_size(W, H)
+
+    for idx_w, k in enumerate(anchor_indices):
+        orig_p = wd / f"nb_anchor_{idx_w:03d}_orig.png"
+        edit_p = wd / f"nb_anchor_{idx_w:03d}_edited.png"
+        await asyncio.to_thread(cv2.imwrite, str(orig_p), native_bgr[k])
+        if idx_w == 0:
+            _report(progress_cb, f"Nano Banana 3 ({anchor_size}): rendering visual anchor 1/{len(anchor_indices)} (frame {k})...")
+            prompt_k = (
+                f"Edit this video frame: {instruction.strip().rstrip('.')}. "
+                + ("Use the attached brand reference image(s) for the exact product shape, colours, logo, and crisp readable label typography. "
+                   if clean_refs else "")
+                + "Match the scene's exact lighting, shadows, reflections, depth of field, and camera perspective so it looks physically filmed on set. "
+                "Keep the exact framing, people's faces, expressions, hands, poses, clothing, and every unmentioned element completely unchanged."
+            )
+            nb_res = await dispatcher.gemini_image_edit(
+                orig_p,
+                prompt_k,
+                edit_p,
+                refs=clean_refs,
+                aspect_ratio=nb_aspect,
+                image_size=anchor_size,
+                thinking_level="high",
+            )
+            anchor_model = nb_res["model"]
+            anchor_size = nb_res["image_size"]
+            prev_iid = nb_res["interaction_id"] or None
+        else:
+            _report(progress_cb, f"Nano Banana 3 ({anchor_size}): rendering visual anchor {idx_w + 1}/{len(anchor_indices)} (frame {k})...")
+            prompt_k = (
+                f"Apply the exact same brand placement to this new frame from the same video: {instruction.strip().rstrip('.')}. "
+                "The second image is the previous edited anchor frame; keep the product's exact look, size, logo, and physical placement "
+                "on the same surface/object in the scene. If that spot is not visible in the first image, make no changes. "
+                "Keep the first image's people, faces, poses, hands, framing, lighting, and background completely unchanged."
+            )
+            nb_res = await dispatcher.gemini_image_edit(
+                orig_p,
+                prompt_k,
+                edit_p,
+                refs=[str(edited_anchors[-1]), *clean_refs],
+                aspect_ratio=nb_aspect,
+                image_size=anchor_size,
+                thinking_level="medium",
+                previous_interaction_id=prev_iid,
+                model_override=anchor_model,
+            )
+            prev_iid = nb_res["interaction_id"] or prev_iid
+        edited_anchors.append(edit_p)
+
+    native_bgr.clear()
+
+    # 2. Edit each <=15s window directly via Files API + Gemini Omni 1.2 Flash
+    win_sem = asyncio.Semaphore(dispatcher.OMNI_CONCURRENCY)
+    part_clips: list[str] = [""] * len(windows)
+    interaction_ids: dict[int, str] = {}
+    done_wins = 0
+    total_edit_wins = len(edit_wins)
+
+    edit_slot_for_wi: dict[int, int] = {}
+    ec = 0
+    for wi, (_, _, editable) in enumerate(windows):
+        if editable:
+            edit_slot_for_wi[wi] = ec
+            ec += 1
+
+    async def _edit_one_window(wi: int, a: int, b: int, editable: bool) -> None:
+        nonlocal done_wins
+        n_win = b - a
+        part_out = wd / f"omni_v2v_part_{wi:03d}.mp4"
+        if not editable:
+            t_start = float((a - 0.5) / fps) if a > 0 else 0.0
+            seek = ["-ss", f"{t_start:.6f}"] if a > 0 else []
+            await asyncio.to_thread(
+                run,
+                [FFMPEG, "-y", "-v", "error", *seek, "-i", slice_path, "-map", "0:v:0", "-an",
+                 "-vf", f"trim=end_frame={n_win},setpts=PTS-STARTPTS", *encode_args(info), str(part_out)],
+            )
+            part_clips[wi] = str(part_out)
+            return
+
+        eslot = edit_slot_for_wi[wi]
+        anchor_png = edited_anchors[eslot]
+        win_src = wd / f"omni_v2v_src_{wi:03d}.mp4"
+        raw_gen = wd / f"omni_v2v_raw_{wi:03d}.mp4"
+
+        async with win_sem:
+            _report(
+                progress_cb,
+                f"Uploading window {eslot + 1}/{total_edit_wins} ({a / fps:.1f}s–{b / fps:.1f}s) to Gemini Files API...",
+            )
+            await asyncio.to_thread(_slice_window_video_only, slice_path, info, a, b, win_src)
+
+            file_name = ""
+            async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=20.0)) as up_client:
+                try:
+                    file_uri, file_name = await upload_video_file(
+                        up_client, win_src, key, display_name=f"seamly_win_{wi:03d}.mp4"
+                    )
+                    _report(
+                        progress_cb,
+                        f"Omni 1.2 Flash: editing uploaded video window {eslot + 1}/{total_edit_wins} "
+                        f"({a / fps:.1f}s–{b / fps:.1f}s / {info['duration']:.1f}s)...",
+                    )
+                    edit_prompt = (
+                        f"Edit the uploaded video: {instruction.strip().rstrip('.')}. "
+                        "Match the exact product appearance, logo, label text, scale, shadows, and physical placement "
+                        "shown in the edited reference frame (first reference image)"
+                        + (" and the attached brand reference image(s). " if clean_refs else ". ")
+                        + "Anchor the product realistically to its physical surface or garment as the camera moves, "
+                        "with natural occlusions when hands or people pass in front of it. "
+                        "Keep everything else in the video completely unchanged: preserve the people's exact faces, "
+                        "lip movements, expressions, gestures, camera motion, lighting, and background. "
+                        "Single continuous unbroken shot matching the source video timing."
+                    )
+                    # Up to 6 reference images supported by Omni during video editing (anchor + sponsor refs)
+                    ref_parts = [_interaction_image_part(anchor_png)]
+                    for rpath in clean_refs[:5]:
+                        ref_parts.append(_interaction_image_part(rpath))
+                    payload = [
+                        {"type": "video", "uri": file_uri, "mime_type": "video/mp4"},
+                        *ref_parts,
+                        {"type": "text", "text": edit_prompt},
+                    ]
+                    try:
+                        gen_meta = await omni_create_interaction(
+                            payload,
+                            raw_gen,
+                            duration_sec=None,  # match uploaded source video duration
+                            aspect_ratio=aspect,
+                            resolution=resolution,
+                            force_uri_delivery=(resolution or dispatcher.OMNI_RESOLUTION or "720p").lower() != "360p",
+                        )
+                    except RuntimeError as exc:
+                        msg = str(exc)
+                        if "region" in msg.lower() or "content_blocked" in msg.lower():
+                            raise RuntimeError(
+                                f"{msg}\n(Direct uploaded-video editing was blocked by the Gemini API for this region/request. "
+                                "If you need image-only dual-keyframe interpolation instead, set GEMINI_VIDEO_ROUTE=keyframe_bridge.)"
+                            ) from exc
+                        raise
+                    interaction_ids[wi] = gen_meta["interaction_id"]
+                finally:
+                    await delete_gemini_file(up_client, file_name, key)
+                    win_src.unlink(missing_ok=True)
+
+            await asyncio.to_thread(conform_video_to_slice, raw_gen, part_out, info, n_win)
+            raw_gen.unlink(missing_ok=True)
+            part_clips[wi] = str(part_out)
+            done_wins += 1
+            _report(progress_cb, f"Omni 1.2 Flash: completed video-edit window {done_wins}/{total_edit_wins}...")
+
+    await asyncio.gather(*(_edit_one_window(wi, a, b, ed) for wi, (a, b, ed) in enumerate(windows)))
+
+    _report(progress_cb, f"Stitching {len(part_clips)} conformed segment(s)...")
+    await asyncio.to_thread(concat_mp4_demuxer, part_clips, out, wd / "v2v_parts_concat.txt")
+
+    single_iid = next(iter(interaction_ids.values()), "") if (total_edit_wins == 1 and len(windows) == 1) else ""
+    meta = {
+        "route": "video_edit",
+        "omni_interaction_id": single_iid,
+        "windows": total_edit_wins,
+        "window_sec": eff_win_sec,
+        "anchors_edited": len(anchor_indices),
+        "video_model": dispatcher.GEMINI_VIDEO_MODEL,
+        "image_model": anchor_model or dispatcher.GEMINI_IMAGE_MODEL,
+        "image_size": anchor_size,
+    }
+    (wd / "omni_edit_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    res_lbl = (resolution or dispatcher.OMNI_RESOLUTION or "720p").lower()
+    driver = (
+        f"omni_video_edit_direct ({dispatcher.GEMINI_VIDEO_MODEL} {res_lbl} + "
+        f"{anchor_model or dispatcher.GEMINI_IMAGE_MODEL} {anchor_size} x{len(anchor_indices)} anchors; "
+        f"{total_edit_wins}x<={int(eff_win_sec)}s)"
+    )
+    return out, driver
+
+
 async def render_omni_clip_edit(
     slice_path: str,
     proxy_slice_path: str,
@@ -946,7 +1324,8 @@ async def render_omni_clip_edit(
     aspect: Literal["9:16", "16:9"] = "9:16" if H >= W else "16:9"
     total_frames = int(info["nb_frames"])
 
-    eff_win_sec = float(np.clip(window_sec or dispatcher.OMNI_EDIT_WINDOW_SEC or 10, 5.0, float(MAX_NATIVE_GEN_SEC)))
+    default_bridge_win = min(float(MAX_DUAL_KEY_SEC), float(dispatcher.OMNI_EDIT_WINDOW_SEC or MAX_DUAL_KEY_SEC))
+    eff_win_sec = float(np.clip(window_sec if window_sec is not None else default_bridge_win, 5.0, float(MAX_NATIVE_GEN_SEC)))
     use_dual_keys = eff_win_sec <= float(MAX_DUAL_KEY_SEC) + 1e-3
 
     _report(progress_cb, f"Detecting scene cuts across {info['duration']:.1f}s ({total_frames} frames)...")
@@ -993,24 +1372,29 @@ async def render_omni_clip_edit(
     clean_refs = [str(r) for r in (refs or []) if r and Path(r).exists()]
     edited_pngs: dict[int, Path] = {}
 
-    # 1. Edit primary anchor keyframe first so every subsequent boundary keyframe matches its exact look
+    # 1. Edit primary anchor keyframe first with Full Nano Banana (2K, high thinking, native aspect ratio)
     k0 = needed_indices[0]
-    _report(progress_cb, f"Nano Banana 3: editing anchor keyframe 1/{len(needed_indices)} (frame {k0})...")
+    nb_aspect = dispatcher.closest_aspect_ratio(W, H)
+    anchor_size = dispatcher.resolve_image_size(W, H)
+    _report(progress_cb, f"Nano Banana 3 ({anchor_size}): editing anchor keyframe 1/{len(needed_indices)} (frame {k0})...")
     orig0 = wd / f"omni_key_{k0:05d}_orig.png"
     edit0 = wd / f"omni_key_{k0:05d}_edited.png"
     await asyncio.to_thread(cv2.imwrite, str(orig0), native_bgr[k0])
     p0 = (
         f"Edit this video frame: {instruction.strip().rstrip('.')}. "
-        + ("Match the exact product, logo, or design shown in the attached reference image. " if clean_refs else "")
+        + ("Match the exact product, logo, and crisp readable typography shown in the attached reference image. " if clean_refs else "")
         + "Keep the exact camera framing, people's faces/identities, hands, pose, lighting, and every "
         "background element not mentioned completely unchanged."
     )
-    await dispatcher.image_edit(orig0, p0, edit0, refs=clean_refs)
+    nb0 = await dispatcher.gemini_image_edit(
+        orig0, p0, edit0, refs=clean_refs, aspect_ratio=nb_aspect, image_size=anchor_size, thinking_level="high"
+    )
     edited_pngs[k0] = edit0
+    anchor_model = nb0["model"]
+    anchor_size = nb0["image_size"]
+    prev_iid: str | None = nb0["interaction_id"] or None
 
-    # 2. Remaining boundary keyframes, in order: each copies the previous edited keyframe, so the product stays on the
-    #    same physical spot while a handheld camera moves (in parallel, each key picked its own spot and Omni then
-    #    animated the product drifting between them).
+    # 2. Remaining boundary keyframes, chained in order via `previous_interaction_id` + previous edited image
     prev_edit = edit0
     for done_keys, k in enumerate(needed_indices[1:], start=2):
         orig_p = wd / f"omni_key_{k:05d}_orig.png"
@@ -1024,9 +1408,20 @@ async def render_omni_clip_edit(
             "first image, add nothing. Keep the first image's people, faces, poses, hands, framing, lighting and "
             "background exactly unchanged."
         )
-        await dispatcher.image_edit(orig_p, pk, edit_p, refs=[str(prev_edit), *clean_refs])
+        nbk = await dispatcher.gemini_image_edit(
+            orig_p,
+            pk,
+            edit_p,
+            refs=[str(prev_edit), *clean_refs],
+            aspect_ratio=nb_aspect,
+            image_size=anchor_size,
+            thinking_level="medium",
+            previous_interaction_id=prev_iid,
+            model_override=anchor_model,
+        )
+        prev_iid = nbk["interaction_id"] or prev_iid
         edited_pngs[k] = prev_edit = edit_p
-        _report(progress_cb, f"Nano Banana 3: edited keyframe {done_keys}/{len(needed_indices)}...")
+        _report(progress_cb, f"Nano Banana 3 ({anchor_size}): edited keyframe {done_keys}/{len(needed_indices)}...")
 
     # Free uncompressed native keyframe arrays before multi-window Omni video synthesis
     native_bgr.clear()
@@ -1110,16 +1505,19 @@ async def render_omni_clip_edit(
     single_iid = next(iter(interaction_ids.values()), "") if (total_edit_wins == 1 and len(windows) == 1) else ""
     director_lbl = directors_used[0] if directors_used else "neon"
     meta = {
+        "route": "keyframe_bridge",
         "omni_interaction_id": single_iid,
         "windows": total_edit_wins,
         "window_sec": eff_win_sec,
         "keyframes_edited": len(needed_indices),
         "director": director_lbl,
         "video_model": dispatcher.GEMINI_VIDEO_MODEL,
-        "image_model": dispatcher.GEMINI_IMAGE_MODEL,
+        "image_model": anchor_model or dispatcher.GEMINI_IMAGE_MODEL,
+        "image_size": anchor_size,
     }
     (wd / "omni_edit_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     res_lbl = (resolution or dispatcher.OMNI_RESOLUTION or "720p").lower()
-    driver = (f"omni_video_edit ({dispatcher.GEMINI_VIDEO_MODEL} {res_lbl} + {dispatcher.GEMINI_IMAGE_MODEL} "
+    driver = (f"omni_keyframe_bridge ({dispatcher.GEMINI_VIDEO_MODEL} {res_lbl} + "
+              f"{anchor_model or dispatcher.GEMINI_IMAGE_MODEL} {anchor_size} "
               f"x{len(needed_indices)} keys + {director_lbl}; {total_edit_wins}x<={int(eff_win_sec)}s win)")
     return out, driver

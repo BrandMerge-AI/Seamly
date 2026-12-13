@@ -77,18 +77,67 @@ def gemini_api_key() -> str:
 
 
 GEMINI_API_KEY = gemini_api_key()
-GEMINI_IMAGE_MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-nano-banana-3")  # Nano Banana 3 (fallback: Nano Banana 2)
+GEMINI_IMAGE_MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-nano-banana-3")  # Nano Banana 3 (fallback: 2.1 -> Pro -> 2)
+GEMINI_IMAGE_SIZE = os.environ.get("GEMINI_IMAGE_SIZE", "2K").strip().upper()      # 1K, 2K, 4K, or AUTO
+GEMINI_IMAGE_THINKING = os.environ.get("GEMINI_IMAGE_THINKING", "high").strip().lower()  # minimal, medium, high, or ""
 GEMINI_VIDEO_MODEL = os.environ.get("GEMINI_VIDEO_MODEL", "gemini-omni-1.2-flash")
 GEMINI_DIRECTOR_MODEL = os.environ.get("GEMINI_DIRECTOR_MODEL", "gemini-4-neon")
+GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+GEMINI_FILES_URL = "https://generativelanguage.googleapis.com/v1beta/files"
+GEMINI_API_REVISION = "2026-05-20"
 OMNI_RESOLUTION = os.environ.get("OMNI_RESOLUTION", "720p").strip().lower()
 OMNI_MAX_DURATION_SEC = int(os.environ.get("OMNI_MAX_DURATION_SEC", "300"))  # up to 5 minutes (300s)
 OMNI_GEN_WINDOW_SEC = int(os.environ.get("OMNI_GEN_WINDOW_SEC", "15"))       # 15s max native Omni generation window
-OMNI_EDIT_WINDOW_SEC = int(os.environ.get("OMNI_EDIT_WINDOW_SEC", "10"))     # 10s dual-keyframe bridge (or 15s single-anchor)
+OMNI_EDIT_WINDOW_SEC = int(os.environ.get("OMNI_EDIT_WINDOW_SEC", "15"))     # 15s max direct video-edit window (10s for dual-key bridge)
 OMNI_CONCURRENCY = max(1, int(os.environ.get("OMNI_CONCURRENCY", "2")))      # parallel Omni window calls for long videos
 # "auto": Omni 1.2 Flash generative video synthesis when GEMINI_API_KEY is set, else local optical-flow propagation
 VIDEO_EDIT_BACKEND = os.environ.get("VIDEO_EDIT_BACKEND", "auto").strip().lower()
 # "auto": Nano Banana when a Gemini key is configured, else local FLUX.2 klein; "gemini" / "local" force one
 EDIT_BACKEND = os.environ.get("EDIT_BACKEND", "auto").strip().lower()
+
+_SUPPORTED_ASPECT_RATIOS: tuple[tuple[str, float], ...] = (
+    ("1:1", 1.0),
+    ("2:3", 2 / 3),
+    ("3:2", 3 / 2),
+    ("3:4", 3 / 4),
+    ("4:3", 4 / 3),
+    ("4:5", 4 / 5),
+    ("5:4", 5 / 4),
+    ("9:16", 9 / 16),
+    ("16:9", 16 / 9),
+    ("21:9", 21 / 9),
+)
+_VALID_IMAGE_SIZES = ("1K", "2K", "4K")
+_VALID_THINKING_LEVELS = ("minimal", "medium", "high")
+
+
+def closest_aspect_ratio(width: int, height: int) -> str:
+    """Map an arbitrary video frame `(width, height)` to the closest Nano Banana `aspect_ratio`."""
+    ratio = max(1, int(width)) / max(1, int(height))
+    return min(_SUPPORTED_ASPECT_RATIOS, key=lambda kv: abs(kv[1] - ratio))[0]
+
+
+def resolve_image_size(width: int, height: int, requested: str | None = None) -> str:
+    """Resolve `1K`/`2K`/`4K` output resolution (default `2K` for crisp brand labels; `AUTO` scales with source)."""
+    val = (requested or os.environ.get("GEMINI_IMAGE_SIZE", GEMINI_IMAGE_SIZE) or "2K").strip().upper()
+    if val in _VALID_IMAGE_SIZES:
+        return val
+    side = max(int(width), int(height))
+    if side > 2048:
+        return "4K"
+    if side >= 720:
+        return "2K"
+    return "1K"
+
+
+def nano_banana_model_ladder(model_override: str | None = None) -> list[str]:
+    """Ordered Nano Banana model priority: Nano Banana 3 -> Nano Banana 2.1 -> Nano Banana Pro -> Nano Banana 2."""
+    primary = (model_override or os.environ.get("GEMINI_IMAGE_MODEL", GEMINI_IMAGE_MODEL) or "gemini-nano-banana-3").strip()
+    out: list[str] = []
+    for m in (primary, "gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3-pro-image", "gemini-3.1-flash-image"):
+        if m and m not in out:
+            out.append(m)
+    return out
 
 
 def image_edit_backend() -> str:
@@ -105,9 +154,80 @@ def video_edit_backend() -> str:
     return f"omni:{GEMINI_VIDEO_MODEL}"
 
 
-async def _gemini_image_edit(image: str | Path, prompt: str, out: str | Path, refs: list[str]) -> str:
-    """Nano Banana (Gemini image model) edit through the Gemini API -> out, same size as image."""
+def _encode_png_part(path: str | Path, max_side: int = 2048) -> tuple[dict, tuple[int, int]]:
+    """Encode an image on disk to an Interactions API `image` block, returning `(block, (orig_h, orig_w))`."""
     import base64
+
+    im = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if im is None:
+        raise ValueError(f"Unreadable image for Nano Banana: {path}")
+    orig_h, orig_w = im.shape[:2]
+    send = im
+    if max_side and max(orig_h, orig_w) > max_side:
+        scale = max_side / max(orig_h, orig_w)
+        send = cv2.resize(im, (max(16, round(orig_w * scale)), max(16, round(orig_h * scale))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".png", send)
+    if not ok:
+        raise RuntimeError(f"PNG encode failed for {path}")
+    return {
+        "type": "image",
+        "mime_type": "image/png",
+        "data": base64.b64encode(buf.tobytes()).decode("ascii"),
+    }, (orig_h, orig_w)
+
+
+def _extract_interaction_image_blocks(data: dict) -> list[dict]:
+    """Collect image content blocks from an Interactions API response (`steps` schema + legacy `outputs`)."""
+    blocks: list[dict] = []
+    for step in data.get("steps") or []:
+        if step.get("type") in (None, "model_output"):
+            for item in step.get("content") or []:
+                if isinstance(item, dict) and item.get("type") == "image":
+                    blocks.append(item)
+    if not blocks:
+        for item in data.get("outputs") or []:
+            if isinstance(item, dict) and item.get("type") == "image":
+                blocks.append(item)
+    return blocks
+
+
+def _extract_interaction_text(data: dict) -> str:
+    """Collect model_output text from an Interactions API response for diagnostics."""
+    parts: list[str] = []
+    for step in data.get("steps") or []:
+        if step.get("type") == "model_output":
+            for item in step.get("content") or []:
+                if isinstance(item, dict) and item.get("type") == "text" and item.get("text"):
+                    parts.append(item["text"])
+    if not parts:
+        for item in data.get("outputs") or []:
+            if isinstance(item, dict) and item.get("type") == "text" and item.get("text"):
+                parts.append(item["text"])
+    return " ".join(parts).strip()
+
+
+async def gemini_image_edit(
+    image: str | Path,
+    prompt: str,
+    out: str | Path,
+    refs: list[str] | None = None,
+    *,
+    aspect_ratio: str | None = None,
+    image_size: str | None = None,
+    thinking_level: str | None = None,
+    previous_interaction_id: str | None = None,
+    model_override: str | None = None,
+    video_uri: str | None = None,
+    max_input_side: int = 2048,
+) -> dict:
+    """Full Nano Banana image edit via the Gemini Interactions API (`POST /v1beta/interactions`).
+
+    Uses native `aspect_ratio`, high-resolution `image_size` (`2K`/`4K`), configurable `thinking_level`,
+    multi-reference fusion (up to 14 images), optional `video_uri` context, and stateful multi-turn chaining
+    via `previous_interaction_id`. Resizes the output cleanly to match `image`'s exact `(w, h)`.
+    """
+    import base64
+    import time
 
     import httpx
 
@@ -115,49 +235,169 @@ async def _gemini_image_edit(image: str | Path, prompt: str, out: str | Path, re
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
-    def part(p) -> dict:
-        ok, buf = cv2.imencode(".png", cv2.imread(str(p)))
-        return {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(buf.tobytes()).decode()}}
+    target_part, (orig_h, orig_w) = _encode_png_part(image, max_side=max_input_side)
+    ar = aspect_ratio or closest_aspect_ratio(orig_w, orig_h)
+    sz = resolve_image_size(orig_w, orig_h, requested=image_size)
+    raw_think = (os.environ.get("GEMINI_IMAGE_THINKING", GEMINI_IMAGE_THINKING) if thinking_level is None else thinking_level).strip().lower()
+    think = raw_think if raw_think in _VALID_THINKING_LEVELS else ""
 
-    text = prompt if not refs else (prompt + " The first image is the one to edit; the other images are references "
-                                             "for how the result must look.")
-    body = {"contents": [{"parts": [part(image), *[part(r) for r in refs], {"text": text}]}],
-            "generationConfig": {"responseModalities": ["IMAGE"]}}
-    models = [GEMINI_IMAGE_MODEL] + (["gemini-3.1-flash-image"] if GEMINI_IMAGE_MODEL != "gemini-3.1-flash-image" else [])
+    clean_refs = [str(r) for r in (refs or []) if r and Path(r).exists()][:13]
+    input_blocks: list[dict] = []
+    if video_uri:
+        input_blocks.append({"type": "video", "uri": video_uri, "mime_type": "video/mp4"})
+    input_blocks.append(target_part)
+    for rpath in clean_refs:
+        rpart, _ = _encode_png_part(rpath, max_side=max_input_side)
+        input_blocks.append(rpart)
+
+    text = prompt.strip()
+    if clean_refs and "first image" not in text.lower():
+        text = (
+            f"{text} The first image is the video frame to edit; the additional image(s) are visual references "
+            "for the exact brand product, logo, typography, and placement."
+        )
+    input_blocks.append({"type": "text", "text": text})
+
+    headers = {
+        "x-goog-api-key": key,
+        "Content-Type": "application/json",
+        "Api-Revision": GEMINI_API_REVISION,
+    }
+    models = nano_banana_model_ladder(model_override)
     last = ""
-    async with httpx.AsyncClient(timeout=180) as client:
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(240.0, connect=20.0)) as client:
         for model in models:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            for attempt in range(3):
-                r = await client.post(url, headers={"x-goog-api-key": key}, json=body)
+            use_prev_id = previous_interaction_id if (previous_interaction_id and model == models[0]) else None
+            use_think = think
+            use_size = sz
+
+            for attempt in range(4):
+                rf: dict = {"type": "image", "aspect_ratio": ar}
+                if use_size:
+                    rf["image_size"] = use_size
+                body: dict = {"model": model, "input": input_blocks, "response_format": rf}
+                if use_think:
+                    body["generation_config"] = {"thinking_level": use_think}
+                if use_prev_id:
+                    body["previous_interaction_id"] = use_prev_id
+
+                try:
+                    r = await client.post(GEMINI_INTERACTIONS_URL, headers=headers, json=body)
+                except Exception as exc:
+                    last = f"{model} network error: {exc}"
+                    await asyncio.sleep(4 * (attempt + 1))
+                    continue
+
                 if r.status_code == 200:
-                    parts = [q for c in r.json().get("candidates", []) for q in (c.get("content") or {}).get("parts", [])]
-                    img = next((q.get("inlineData") or q.get("inline_data") for q in parts
-                                if "inlineData" in q or "inline_data" in q), None)
-                    if img:
-                        res = cv2.imdecode(np.frombuffer(base64.b64decode(img["data"]), np.uint8), cv2.IMREAD_COLOR)
-                        h, w = cv2.imread(str(image)).shape[:2]
-                        interp = cv2.INTER_AREA if res.shape[1] >= w else cv2.INTER_LANCZOS4
-                        cv2.imwrite(str(out), cv2.resize(res, (w, h), interpolation=interp))
-                        return str(out)
-                    last = f"{model}: no image in the answer (refused or text-only): " + r.text[:300]
-                else:
-                    last = f"{model} HTTP {r.status_code}: {r.text[:300]}"
-                    if r.status_code in (403, 404):
-                        break  # try fallback model if available
-                    if r.status_code not in (429, 500, 502, 503, 504):
+                    data = r.json()
+                    iid = data.get("id") or ""
+                    status = (data.get("status") or "").lower()
+                    poll_t0 = time.time()
+                    while status in ("in_progress", "queued", "processing", "pending") and iid and time.time() - poll_t0 < 240:
+                        await asyncio.sleep(2)
+                        pr = await client.get(
+                            f"{GEMINI_INTERACTIONS_URL}/{iid}",
+                            headers={"x-goog-api-key": key, "Api-Revision": GEMINI_API_REVISION},
+                        )
+                        pr.raise_for_status()
+                        data = pr.json()
+                        status = (data.get("status") or "").lower()
+
+                    if status == "failed":
+                        last = f"{model} interaction {iid} failed: {json.dumps(data)[:400]}"
                         break
+
+                    img_blocks = _extract_interaction_image_blocks(data)
+                    if img_blocks:
+                        blk = img_blocks[-1]
+                        if blk.get("data"):
+                            raw_bytes = base64.b64decode(blk["data"])
+                        elif blk.get("uri"):
+                            uri = blk["uri"]
+                            dl = uri if ":download" in uri else f"{uri}:download?alt=media"
+                            dr = await client.get(dl, headers={"x-goog-api-key": key}, follow_redirects=True)
+                            dr.raise_for_status()
+                            raw_bytes = dr.content
+                        else:
+                            raw_bytes = b""
+
+                        if raw_bytes:
+                            res = cv2.imdecode(np.frombuffer(raw_bytes, np.uint8), cv2.IMREAD_COLOR)
+                            if res is not None:
+                                interp = cv2.INTER_AREA if res.shape[1] >= orig_w else cv2.INTER_LANCZOS4
+                                out_path = Path(out)
+                                out_path.parent.mkdir(parents=True, exist_ok=True)
+                                cv2.imwrite(str(out_path), cv2.resize(res, (orig_w, orig_h), interpolation=interp))
+                                return {
+                                    "path": str(out_path),
+                                    "interaction_id": iid,
+                                    "model": model,
+                                    "aspect_ratio": ar,
+                                    "image_size": use_size or "default",
+                                    "usage": data.get("usage") or {},
+                                }
+                    txt_diag = _extract_interaction_text(data)
+                    last = f"{model}: no image in response ({txt_diag[:300] or r.text[:300]})"
+                    await asyncio.sleep(4 * (attempt + 1))
+                    continue
+
+                last = f"{model} HTTP {r.status_code}: {r.text[:400]}"
+                if r.status_code == 400:
+                    # Cleanly shed only an unsupported optional knob on this model without abandoning Interactions API
+                    if use_prev_id:
+                        use_prev_id = None
+                        continue
+                    if use_think:
+                        use_think = ""
+                        continue
+                    if use_size:
+                        use_size = ""
+                        continue
+                    break
+                if r.status_code in (403, 404):
+                    break  # move to next model in the Nano Banana ladder
+                if r.status_code not in (429, 500, 502, 503, 504):
+                    break
                 await asyncio.sleep(4 * (attempt + 1))
-    raise RuntimeError(f"Gemini image edit failed: {last}")
+
+    raise RuntimeError(f"Nano Banana Interactions API edit failed: {last}")
 
 
-async def image_edit(image: str | Path, prompt: str, out: str | Path, refs: list[str] | None = None,
-                     seed: int = 0) -> str:
-    """Instruction edit of one frame -> out (same size as image). Nano Banana via the Gemini API when configured
-    (no GPU needed), falling back to the local FLUX.2 [klein] 4B worker (envs/venv_edit)."""
+async def _gemini_image_edit(image: str | Path, prompt: str, out: str | Path, refs: list[str]) -> str:
+    res = await gemini_image_edit(image, prompt, out, refs=refs)
+    return res["path"]
+
+
+async def image_edit(
+    image: str | Path,
+    prompt: str,
+    out: str | Path,
+    refs: list[str] | None = None,
+    seed: int = 0,
+    *,
+    aspect_ratio: str | None = None,
+    image_size: str | None = None,
+    thinking_level: str | None = None,
+    previous_interaction_id: str | None = None,
+    video_uri: str | None = None,
+) -> str:
+    """Instruction edit of one frame -> out (same size as image). Full Nano Banana via the Gemini Interactions API
+    when configured (no GPU needed), falling back to the local FLUX.2 [klein] 4B worker (envs/venv_edit)."""
     if image_edit_backend().startswith("gemini"):
         try:
-            return await _gemini_image_edit(image, prompt, out, list(refs or []))
+            res = await gemini_image_edit(
+                image,
+                prompt,
+                out,
+                refs=list(refs or []),
+                aspect_ratio=aspect_ratio,
+                image_size=image_size,
+                thinking_level=thinking_level,
+                previous_interaction_id=previous_interaction_id,
+                video_uri=video_uri,
+            )
+            return res["path"]
         except Exception as e:
             if EDIT_BACKEND == "gemini" or not venv_python_exists("venv_edit"):
                 raise
